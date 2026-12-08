@@ -3,6 +3,7 @@ import { Prisma } from '@prisma/client'
 import argon2 from 'argon2'
 import { prisma } from '../../../lib/prisma'
 import { createSessionToken, SESSION_COOKIE_NAME } from '../../../lib/session'
+import { defaultCodePrefix } from '../../../lib/codePrefix'
 
 const SIXTEEN_HOURS_SECONDS = 16 * 60 * 60
 const RESERVED_SLUGS = ['api', 'signup', 'o', 'admin', 'till', 'staff', '_next']
@@ -57,7 +58,9 @@ export async function POST(request: Request) {
   let created
   try {
     created = await prisma.$transaction(async (tx) => {
-      const account = await tx.account.create({ data: { name: businessName, slug } })
+      const account = await tx.account.create({
+        data: { name: businessName, slug, codePrefix: defaultCodePrefix(slug) },
+      })
       const user = await tx.user.create({
         data: {
           accountId: account.id,

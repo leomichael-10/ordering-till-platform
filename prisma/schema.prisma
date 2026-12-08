@@ -14,6 +14,9 @@ model Account {
   slug             String   @unique
   currency         String   @default("EGP")
   staffDiscountPct Int      @default(30)
+  // No @default: every Account-creating path (signup, seed) must supply this explicitly —
+  // see migration <ts>_add_account_code_prefix for the backfill of rows that predate the column.
+  codePrefix       String
   createdAt        DateTime @default(now())
 
   users     User[]
@@ -77,6 +80,7 @@ model MenuItem {
   category   String?
   priceCents Int
   available  Boolean  @default(true)
+  archived   Boolean  @default(false)
   sortOrder  Int      @default(0)
   createdAt  DateTime @default(now())
 

@@ -34,8 +34,15 @@ describe('seed data: tenant isolation', () => {
 
   it('refuses to create a second account with an existing slug', async () => {
     await expect(
-      prisma.account.create({ data: { name: 'Fake Choco', slug: 'choco' } })
+      prisma.account.create({ data: { name: 'Fake Choco', slug: 'choco', codePrefix: 'XX' } })
     ).rejects.toThrow()
+  })
+
+  it('gives Choco codePrefix CH and Morabba3-9 codePrefix M9', async () => {
+    const choco = await prisma.account.findUniqueOrThrow({ where: { slug: 'choco' } })
+    const morabba3 = await prisma.account.findUniqueOrThrow({ where: { slug: 'morabba3-9' } })
+    expect(choco.codePrefix).toBe('CH')
+    expect(morabba3.codePrefix).toBe('M9')
   })
 
   it('gives each account exactly 6 menu items with no name overlap between accounts', async () => {

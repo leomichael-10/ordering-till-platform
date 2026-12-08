@@ -6,6 +6,10 @@ type MenuItemFixture = { name: string; priceCents: number }
 type AccountFixture = {
   name: string
   slug: string
+  // CH matches the generic defaultCodePrefix(slug) rule; M9 does not (that rule would give
+  // "MO") — it matches the spec's own running example for this account, see codePrefix.ts
+  // and migration 20261208233812_add_menu_item_archived_and_account_code_prefix.
+  codePrefix: string
   owner: { username: string; displayName: string; password: string }
   cashier: { username: string; displayName: string; password: string }
   menuItems: MenuItemFixture[]
@@ -15,6 +19,7 @@ const ACCOUNTS: AccountFixture[] = [
   {
     name: 'Choco',
     slug: 'choco',
+    codePrefix: 'CH',
     owner: { username: 'owner', displayName: 'Choco Owner', password: 'ChocoOwner123' },
     cashier: { username: 'omar', displayName: 'Omar', password: 'ChocoCashier123' },
     menuItems: [
@@ -29,6 +34,7 @@ const ACCOUNTS: AccountFixture[] = [
   {
     name: 'Morabba3-9',
     slug: 'morabba3-9',
+    codePrefix: 'M9',
     owner: { username: 'owner', displayName: 'Morabba3-9 Owner', password: 'Morabba3Owner123' },
     cashier: { username: 'ahmed', displayName: 'Ahmed', password: 'Morabba3Cashier123' },
     menuItems: [
@@ -45,8 +51,8 @@ const ACCOUNTS: AccountFixture[] = [
 async function seedAccount(fixture: AccountFixture) {
   const account = await prisma.account.upsert({
     where: { slug: fixture.slug },
-    update: { name: fixture.name, currency: 'EGP', staffDiscountPct: 30 },
-    create: { name: fixture.name, slug: fixture.slug },
+    update: { name: fixture.name, currency: 'EGP', staffDiscountPct: 30, codePrefix: fixture.codePrefix },
+    create: { name: fixture.name, slug: fixture.slug, codePrefix: fixture.codePrefix },
   })
 
   const ownerPasswordHash = await argon2.hash(fixture.owner.password)

@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest'
 import { POST } from '../src/app/api/signup/route'
 import { prisma } from '../src/lib/prisma'
+import { defaultCodePrefix } from '../src/lib/codePrefix'
 
 function signupRequest(body: unknown) {
   return POST(new Request('http://localhost/api/signup', { method: 'POST', body: JSON.stringify(body) }))
@@ -90,6 +91,7 @@ describe('POST /api/signup', () => {
       expect(events).toHaveLength(1)
       expect(events[0].isCurrent).toBe(true)
       expect(events[0].name).toBe('First event')
+      expect(account.codePrefix).toBe(defaultCodePrefix(slug))
     } finally {
       await prisma.account.deleteMany({ where: { slug: 'phase2-test-biz-happy-path' } })
     }
