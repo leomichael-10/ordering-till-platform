@@ -45,14 +45,20 @@ const ACCOUNTS: AccountFixture[] = [
 async function seedAccount(fixture: AccountFixture) {
   const account = await prisma.account.upsert({
     where: { slug: fixture.slug },
-    update: { name: fixture.name },
+    update: { name: fixture.name, currency: 'EGP', staffDiscountPct: 30 },
     create: { name: fixture.name, slug: fixture.slug },
   })
 
   const ownerPasswordHash = await argon2.hash(fixture.owner.password)
   await prisma.user.upsert({
     where: { accountId_username: { accountId: account.id, username: fixture.owner.username } },
-    update: { displayName: fixture.owner.displayName, passwordHash: ownerPasswordHash },
+    update: {
+      displayName: fixture.owner.displayName,
+      passwordHash: ownerPasswordHash,
+      role: 'OWNER',
+      active: true,
+      mustChangePassword: false,
+    },
     create: {
       accountId: account.id,
       username: fixture.owner.username,
@@ -66,7 +72,13 @@ async function seedAccount(fixture: AccountFixture) {
   const cashierPasswordHash = await argon2.hash(fixture.cashier.password)
   await prisma.user.upsert({
     where: { accountId_username: { accountId: account.id, username: fixture.cashier.username } },
-    update: { displayName: fixture.cashier.displayName, passwordHash: cashierPasswordHash },
+    update: {
+      displayName: fixture.cashier.displayName,
+      passwordHash: cashierPasswordHash,
+      role: 'CASHIER',
+      active: true,
+      mustChangePassword: true,
+    },
     create: {
       accountId: account.id,
       username: fixture.cashier.username,
@@ -96,6 +108,10 @@ async function seedAccount(fixture: AccountFixture) {
       },
     })
   }
+  await prisma.event.updateMany({
+    where: { accountId: account.id, name: { not: 'First event' }, isCurrent: true },
+    data: { isCurrent: false },
+  })
 
   for (const [index, item] of fixture.menuItems.entries()) {
     const existingItem = await prisma.menuItem.findFirst({
@@ -122,6 +138,9 @@ async function seedAccount(fixture: AccountFixture) {
 }
 
 async function main() {
+  if (process.env.NODE_ENV === 'production') {
+    throw new Error('Refusing to run the seed script with NODE_ENV=production.')
+  }
   for (const fixture of ACCOUNTS) {
     const account = await seedAccount(fixture)
     console.log(`seeded account: ${account.name} (${account.slug})`)

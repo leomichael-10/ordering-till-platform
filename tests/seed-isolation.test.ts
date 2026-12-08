@@ -1,4 +1,4 @@
-import { describe, it, expect } from 'vitest'
+import { describe, it, expect, vi } from 'vitest'
 import { execSync } from 'node:child_process'
 import { prisma } from '../src/lib/prisma'
 
@@ -23,7 +23,11 @@ describe('seed data: tenant isolation', () => {
   })
 
   it('allows the same username "owner" to exist in both accounts', async () => {
-    const owners = await prisma.user.findMany({ where: { username: 'owner' } })
+    const accounts = await prisma.account.findMany({ where: { slug: { in: [...SLUGS] } } })
+    const accountIds = accounts.map((a) => a.id)
+    const owners = await prisma.user.findMany({
+      where: { username: 'owner', accountId: { in: accountIds } },
+    })
     expect(owners).toHaveLength(2)
     expect(new Set(owners.map((u) => u.accountId)).size).toBe(2)
   })
@@ -65,16 +69,80 @@ describe('seed data: tenant isolation', () => {
     execSync('npm run prisma:seed', { stdio: 'inherit' })
   })
 
-  it('still has exactly 2 accounts, 4 users and 12 menu items after reseeding', async () => {
-    expect(await prisma.account.count()).toBe(2)
-    expect(await prisma.user.count()).toBe(4)
-    expect(await prisma.menuItem.count()).toBe(12)
+  it('still has exactly 2 accounts, 4 users, 12 menu items and 2 events for the two tenants after reseeding', async () => {
+    const accounts = await prisma.account.findMany({ where: { slug: { in: [...SLUGS] } } })
+    expect(accounts).toHaveLength(2)
+    const accountIds = accounts.map((a) => a.id)
+    expect(await prisma.user.count({ where: { accountId: { in: accountIds } } })).toBe(4)
+    expect(await prisma.menuItem.count({ where: { accountId: { in: accountIds } } })).toBe(12)
+    expect(await prisma.event.count({ where: { accountId: { in: accountIds } } })).toBe(2)
+  })
+})
+
+describe('re-seeding resets drift from the fixtures', () => {
+  it('restores a seeded user\'s role, active and mustChangePassword flags', async () => {
+    const choco = await prisma.account.findUniqueOrThrow({ where: { slug: 'choco' } })
+    const omarBefore = await prisma.user.findUniqueOrThrow({
+      where: { accountId_username: { accountId: choco.id, username: 'omar' } },
+    })
+    await prisma.user.update({
+      where: { id: omarBefore.id },
+      data: { role: 'OWNER', active: false, mustChangePassword: false },
+    })
+
+    execSync('npm run prisma:seed', { stdio: 'inherit' })
+
+    const omarAfter = await prisma.user.findUniqueOrThrow({ where: { id: omarBefore.id } })
+    expect(omarAfter.role).toBe('CASHIER')
+    expect(omarAfter.active).toBe(true)
+    expect(omarAfter.mustChangePassword).toBe(true)
+  })
+
+  it('restores the account\'s currency and staffDiscountPct', async () => {
+    const choco = await prisma.account.findUniqueOrThrow({ where: { slug: 'choco' } })
+    await prisma.account.update({
+      where: { id: choco.id },
+      data: { currency: 'USD', staffDiscountPct: 99 },
+    })
+
+    execSync('npm run prisma:seed', { stdio: 'inherit' })
+
+    const chocoAfter = await prisma.account.findUniqueOrThrow({ where: { id: choco.id } })
+    expect(chocoAfter.currency).toBe('EGP')
+    expect(chocoAfter.staffDiscountPct).toBe(30)
+  })
+
+  it('clears isCurrent on any other event, leaving only "First event" current', async () => {
+    const choco = await prisma.account.findUniqueOrThrow({ where: { slug: 'choco' } })
+    const firstEvent = await prisma.event.findFirstOrThrow({
+      where: { accountId: choco.id, name: 'First event' },
+    })
+    const laterEvent = await prisma.event.create({
+      data: {
+        accountId: choco.id,
+        name: 'Winter party',
+        isCurrent: true,
+        staffDiscountPct: 30,
+      },
+    })
+    try {
+      await prisma.event.update({ where: { id: firstEvent.id }, data: { isCurrent: false } })
+
+      execSync('npm run prisma:seed', { stdio: 'inherit' })
+
+      const current = await prisma.event.findMany({ where: { accountId: choco.id, isCurrent: true } })
+      expect(current).toHaveLength(1)
+      expect(current[0].name).toBe('First event')
+    } finally {
+      await prisma.event.delete({ where: { id: laterEvent.id } })
+    }
   })
 })
 
 describe('prisma client singleton', () => {
-  it('returns the same instance on repeated import', async () => {
+  it('survives a module reload (simulating Next.js dev hot reload)', async () => {
     const mod1 = await import('../src/lib/prisma')
+    vi.resetModules()
     const mod2 = await import('../src/lib/prisma')
     expect(mod1.prisma).toBe(mod2.prisma)
   })
