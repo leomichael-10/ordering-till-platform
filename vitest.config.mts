@@ -5,5 +5,6 @@ export default defineConfig({
     environment: 'node',
     testTimeout: 30000,
     setupFiles: ['dotenv/config'],
+    fileParallelism: false,
   },
 })

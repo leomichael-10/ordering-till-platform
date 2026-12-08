@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server'
+import { Prisma } from '@prisma/client'
 import argon2 from 'argon2'
 import { prisma } from '../../../lib/prisma'
 import { createSessionToken, SESSION_COOKIE_NAME } from '../../../lib/session'
@@ -16,10 +17,26 @@ type SignupBody = {
 }
 
 export async function POST(request: Request) {
-  const { businessName, slug, username, password, inviteCode } = (await request.json()) as SignupBody
+  let body: SignupBody
+  try {
+    body = (await request.json()) as SignupBody
+  } catch {
+    return NextResponse.json({ error: 'Malformed request body' }, { status: 400 })
+  }
+  const { businessName, slug, username, password, inviteCode } = body
 
-  if (inviteCode !== process.env.INVITE_CODE) {
+  const expectedInviteCode = process.env.INVITE_CODE
+  if (!expectedInviteCode || inviteCode !== expectedInviteCode) {
     return NextResponse.json({ error: 'Invalid invite code' }, { status: 401 })
+  }
+
+  if (
+    typeof businessName !== 'string' || businessName.trim().length === 0 ||
+    typeof slug !== 'string' ||
+    typeof username !== 'string' || username.trim().length === 0 ||
+    typeof password !== 'string'
+  ) {
+    return NextResponse.json({ error: 'Missing or invalid fields' }, { status: 400 })
   }
 
   if (!SLUG_PATTERN.test(slug) || RESERVED_SLUGS.includes(slug)) {
@@ -37,29 +54,38 @@ export async function POST(request: Request) {
 
   const passwordHash = await argon2.hash(password)
 
-  const { account, user } = await prisma.$transaction(async (tx) => {
-    const account = await tx.account.create({ data: { name: businessName, slug } })
-    const user = await tx.user.create({
-      data: {
-        accountId: account.id,
-        username,
-        passwordHash,
-        displayName: username,
-        role: 'OWNER',
-        mustChangePassword: false,
-      },
+  let created
+  try {
+    created = await prisma.$transaction(async (tx) => {
+      const account = await tx.account.create({ data: { name: businessName, slug } })
+      const user = await tx.user.create({
+        data: {
+          accountId: account.id,
+          username,
+          passwordHash,
+          displayName: username,
+          role: 'OWNER',
+          mustChangePassword: false,
+        },
+      })
+      await tx.event.create({
+        data: {
+          accountId: account.id,
+          name: 'First event',
+          isCurrent: true,
+          orderingOpen: true,
+          staffDiscountPct: account.staffDiscountPct,
+        },
+      })
+      return { account, user }
     })
-    await tx.event.create({
-      data: {
-        accountId: account.id,
-        name: 'First event',
-        isCurrent: true,
-        orderingOpen: true,
-        staffDiscountPct: account.staffDiscountPct,
-      },
-    })
-    return { account, user }
-  })
+  } catch (error) {
+    if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
+      return NextResponse.json({ error: 'That business name is taken' }, { status: 409 })
+    }
+    throw error
+  }
+  const { account, user } = created
 
   const token = await createSessionToken({
     userId: user.id,

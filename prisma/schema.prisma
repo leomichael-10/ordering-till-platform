@@ -48,6 +48,13 @@ model User {
   @@index([accountId, active])
 }
 
+// At most one isCurrent=true row per accountId is also enforced at the database level by
+// a hand-written partial unique index (migration 20261208144549_event_one_current_per_account):
+//   CREATE UNIQUE INDEX "Event_one_current_per_account" ON "Event"("accountId") WHERE "isCurrent" = true;
+// Prisma's schema DSL has no WHERE clause for @@unique/@@index, so this constraint is NOT
+// representable here and will not show up in `prisma migrate dev`'s diff. Before accepting
+// any future generated migration that touches the Event table, check its migration.sql for
+// a DROP INDEX on this index name — `prisma migrate dev` has no way to know it should keep it.
 model Event {
   id               String   @id @default(cuid())
   accountId        String

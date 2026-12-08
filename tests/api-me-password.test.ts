@@ -40,4 +40,48 @@ describe('POST /api/me/password', () => {
       await prisma.user.update({ where: { id: omar.id }, data: { passwordHash: resetHash, mustChangePassword: true } })
     }
   })
+
+  it('returns 404 when the signed-in cashier\'s cookie is used against a different business\'s slug', async () => {
+    const choco = await prisma.account.findUniqueOrThrow({ where: { slug: 'choco' } })
+    const omar = await prisma.user.findUniqueOrThrow({ where: { accountId_username: { accountId: choco.id, username: 'omar' } } })
+    const cookie = await createSessionToken({ userId: omar.id, accountId: choco.id, role: 'CASHIER', mustChangePassword: true })
+
+    const morabba3 = await prisma.account.findUniqueOrThrow({ where: { slug: 'morabba3-9' } })
+    const ahmedBefore = await prisma.user.findUniqueOrThrow({
+      where: { accountId_username: { accountId: morabba3.id, username: 'ahmed' } },
+    })
+
+    const response = await passwordRequest(cookie, 'morabba3-9', {
+      currentPassword: 'Morabba3Cashier123',
+      newPassword: 'ShouldNeverApply123',
+    })
+    expect(response.status).toBe(404)
+
+    const ahmedAfter = await prisma.user.findUniqueOrThrow({ where: { id: ahmedBefore.id } })
+    expect(ahmedAfter.passwordHash).toBe(ahmedBefore.passwordHash)
+  })
+
+  it('rejects malformed JSON instead of crashing', async () => {
+    const choco = await prisma.account.findUniqueOrThrow({ where: { slug: 'choco' } })
+    const omar = await prisma.user.findUniqueOrThrow({ where: { accountId_username: { accountId: choco.id, username: 'omar' } } })
+    const cookie = await createSessionToken({ userId: omar.id, accountId: choco.id, role: 'CASHIER', mustChangePassword: true })
+
+    const response = await POST(
+      new Request('http://localhost/api/me/password', {
+        method: 'POST',
+        headers: { cookie: `session=${cookie}` },
+        body: 'not json',
+      })
+    )
+    expect(response.status).toBe(400)
+  })
+
+  it('rejects a request missing currentPassword or newPassword instead of crashing', async () => {
+    const choco = await prisma.account.findUniqueOrThrow({ where: { slug: 'choco' } })
+    const omar = await prisma.user.findUniqueOrThrow({ where: { accountId_username: { accountId: choco.id, username: 'omar' } } })
+    const cookie = await createSessionToken({ userId: omar.id, accountId: choco.id, role: 'CASHIER', mustChangePassword: true })
+
+    const response = await passwordRequest(cookie, 'choco', {})
+    expect(response.status).toBe(400)
+  })
 })

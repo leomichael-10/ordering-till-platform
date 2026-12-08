@@ -19,6 +19,46 @@ describe('POST /api/signup', () => {
     expect(account).toBeNull()
   })
 
+  it('rejects a missing invite code even when INVITE_CODE env var is unset', async () => {
+    const originalInviteCode = process.env.INVITE_CODE
+    delete process.env.INVITE_CODE
+    try {
+      const response = await signupRequest({
+        businessName: 'Test Biz', slug: 'phase2-test-biz-unset-env',
+        username: 'owner', password: 'StartingPass123',
+      })
+      expect(response.status).toBe(401)
+      const account = await prisma.account.findUnique({ where: { slug: 'phase2-test-biz-unset-env' } })
+      expect(account).toBeNull()
+    } finally {
+      process.env.INVITE_CODE = originalInviteCode
+    }
+  })
+
+  it('rejects malformed JSON instead of crashing', async () => {
+    const response = await POST(new Request('http://localhost/api/signup', { method: 'POST', body: 'not json' }))
+    expect(response.status).toBe(400)
+  })
+
+  it('rejects a request missing required fields instead of crashing', async () => {
+    const response = await signupRequest({ inviteCode: validInviteCode })
+    expect(response.status).toBe(400)
+  })
+
+  it('rejects a true concurrent duplicate slug race with 409, not 500', async () => {
+    const slug = 'phase2-test-biz-race'
+    try {
+      const [first, second] = await Promise.all([
+        signupRequest({ businessName: 'Race A', slug, username: 'owner', password: 'StartingPass123', inviteCode: validInviteCode }),
+        signupRequest({ businessName: 'Race B', slug, username: 'owner', password: 'StartingPass123', inviteCode: validInviteCode }),
+      ])
+      const statuses = [first.status, second.status].sort()
+      expect(statuses).toEqual([200, 409])
+    } finally {
+      await prisma.account.deleteMany({ where: { slug: 'phase2-test-biz-race' } })
+    }
+  })
+
   it('rejects a reserved slug', async () => {
     const response = await signupRequest({
       businessName: 'Admin Biz', slug: 'admin',

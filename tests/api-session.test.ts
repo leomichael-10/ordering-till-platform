@@ -29,4 +29,31 @@ describe('POST /api/b/[slug]/session', () => {
     expect(unknownUser.status).toBe(wrongPassword.status)
     expect(await unknownUser.json()).toEqual(await wrongPassword.json())
   })
+
+  it('returns the same status and body shape for a deactivated user as for a wrong password', async () => {
+    const choco = await prisma.account.findUniqueOrThrow({ where: { slug: 'choco' } })
+    const omar = await prisma.user.findUniqueOrThrow({ where: { accountId_username: { accountId: choco.id, username: 'omar' } } })
+    await prisma.user.update({ where: { id: omar.id }, data: { active: false } })
+    try {
+      const deactivated = await sessionRequest('choco', { username: 'omar', password: 'ChocoCashier123' })
+      const wrongPassword = await sessionRequest('choco', { username: 'omar', password: 'wrongpassword123' })
+      expect(deactivated.status).toBe(wrongPassword.status)
+      expect(await deactivated.json()).toEqual(await wrongPassword.json())
+    } finally {
+      await prisma.user.update({ where: { id: omar.id }, data: { active: true } })
+    }
+  })
+
+  it('rejects malformed JSON instead of crashing', async () => {
+    const response = await POST(
+      new Request('http://localhost/api/b/choco/session', { method: 'POST', body: 'not json' }),
+      { params: Promise.resolve({ slug: 'choco' }) }
+    )
+    expect(response.status).toBe(401)
+  })
+
+  it('rejects a request missing username or password instead of crashing', async () => {
+    const response = await sessionRequest('choco', {})
+    expect(response.status).toBe(401)
+  })
 })

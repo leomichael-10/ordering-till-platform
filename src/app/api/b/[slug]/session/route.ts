@@ -5,23 +5,36 @@ import { createSessionToken, SESSION_COOKIE_NAME } from '../../../../../lib/sess
 
 const SIXTEEN_HOURS_SECONDS = 16 * 60 * 60
 
+// A valid-format argon2id hash with no real corresponding password. Verified against
+// on every rejection path below so an unknown username costs the same time as a wrong
+// password — the spec requires sign-in to not be "faster for an unknown username".
+const dummyHashPromise = argon2.hash('dummy-password-for-timing-equalization')
+
 function invalidCredentialsResponse() {
   return NextResponse.json({ error: 'Invalid username or password' }, { status: 401 })
 }
 
 export async function POST(request: Request, { params }: { params: Promise<{ slug: string }> }) {
   const { slug } = await params
-  const { username, password } = (await request.json()) as { username: string; password: string }
 
-  const account = await prisma.account.findUnique({ where: { slug } })
-  if (!account) {
+  let body: { username?: unknown; password?: unknown }
+  try {
+    body = (await request.json()) as { username?: unknown; password?: unknown }
+  } catch {
+    return invalidCredentialsResponse()
+  }
+  const { username, password } = body
+  if (typeof username !== 'string' || typeof password !== 'string') {
     return invalidCredentialsResponse()
   }
 
-  const user = await prisma.user.findUnique({
-    where: { accountId_username: { accountId: account.id, username } },
-  })
-  if (!user || !user.active) {
+  const account = await prisma.account.findUnique({ where: { slug } })
+  const user = account
+    ? await prisma.user.findUnique({ where: { accountId_username: { accountId: account.id, username } } })
+    : null
+
+  if (!account || !user || !user.active) {
+    await argon2.verify(await dummyHashPromise, password)
     return invalidCredentialsResponse()
   }
 

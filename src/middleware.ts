@@ -6,6 +6,10 @@ export default async function middleware(request: NextRequest) {
   const slug = segments[0]
   const section = segments[1]
 
+  if (slug === 'api') {
+    return NextResponse.next()
+  }
+
   const cookieValue = request.cookies.get(SESSION_COOKIE_NAME)?.value
   if (!cookieValue) {
     return NextResponse.redirect(new URL(`/${slug}/staff`, request.url))

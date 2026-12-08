@@ -17,17 +17,28 @@ function readCookie(request: Request, name: string): string | undefined {
 }
 
 export async function POST(request: Request) {
-  const body = (await request.json()) as {
-    slug: string
-    currentPassword: string
-    newPassword: string
+  let body: { slug?: unknown; currentPassword?: unknown; newPassword?: unknown }
+  try {
+    body = (await request.json()) as { slug?: unknown; currentPassword?: unknown; newPassword?: unknown }
+  } catch {
+    return NextResponse.json({ error: 'Malformed request body' }, { status: 400 })
   }
+
+  if (typeof body.currentPassword !== 'string' || typeof body.newPassword !== 'string') {
+    return NextResponse.json({ error: 'Missing or invalid fields' }, { status: 400 })
+  }
+  const { currentPassword, newPassword } = body as { currentPassword: string; newPassword: string }
+
+  if (typeof body.slug !== 'string') {
+    return NextResponse.json({ error: 'Not found' }, { status: 404 })
+  }
+  const slug = body.slug
 
   const cookieValue = readCookie(request, SESSION_COOKIE_NAME)
 
   let staff
   try {
-    staff = await requireStaff(cookieValue, body.slug)
+    staff = await requireStaff(cookieValue, slug)
   } catch (error) {
     if (error instanceof UnauthenticatedError) {
       return NextResponse.json({ error: 'Not signed in' }, { status: 401 })
@@ -36,16 +47,16 @@ export async function POST(request: Request) {
   }
 
   const user = await prisma.user.findUniqueOrThrow({ where: { id: staff.userId } })
-  const currentPasswordValid = await argon2.verify(user.passwordHash, body.currentPassword)
+  const currentPasswordValid = await argon2.verify(user.passwordHash, currentPassword)
   if (!currentPasswordValid) {
     return NextResponse.json({ error: 'Current password is incorrect' }, { status: 401 })
   }
 
-  if (body.newPassword.length < 8) {
+  if (newPassword.length < 8) {
     return NextResponse.json({ error: 'Password must be at least 8 characters' }, { status: 400 })
   }
 
-  const newPasswordHash = await argon2.hash(body.newPassword)
+  const newPasswordHash = await argon2.hash(newPassword)
   await prisma.user.update({
     where: { id: user.id },
     data: { passwordHash: newPasswordHash, mustChangePassword: false },

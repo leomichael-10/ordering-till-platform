@@ -38,4 +38,9 @@ describe('middleware', () => {
     const response = await middleware(requestFor('/choco/admin', cookie))
     expect(response.status).toBe(200)
   })
+
+  it('does not redirect requests under /api/*, even though they share a path shape with the guarded routes', async () => {
+    const response = await middleware(requestFor('/api/admin/x'))
+    expect(response.status).toBe(200)
+  })
 })
