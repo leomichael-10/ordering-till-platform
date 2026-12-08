@@ -1,0 +1,139 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model Account {
+  id               String   @id @default(cuid())
+  name             String
+  slug             String   @unique
+  currency         String   @default("EGP")
+  staffDiscountPct Int      @default(30)
+  createdAt        DateTime @default(now())
+
+  users     User[]
+  menuItems MenuItem[]
+  events    Event[]
+  orders    Order[]
+}
+
+enum Role {
+  OWNER
+  CASHIER
+}
+
+model User {
+  id                 String    @id @default(cuid())
+  accountId          String
+  username           String
+  passwordHash       String
+  displayName        String
+  role               Role      @default(CASHIER)
+  active             Boolean   @default(true)
+  mustChangePassword Boolean   @default(true)
+  lastLoginAt        DateTime?
+  createdAt          DateTime  @default(now())
+
+  account         Account @relation(fields: [accountId], references: [id], onDelete: Cascade)
+  claimedOrders   Order[] @relation("claimedBy")
+  paidOrders      Order[] @relation("paidBy")
+  cancelledOrders Order[] @relation("cancelledBy")
+
+  @@unique([accountId, username])
+  @@index([accountId, active])
+}
+
+model Event {
+  id               String   @id @default(cuid())
+  accountId        String
+  name             String
+  orderingOpen     Boolean  @default(true)
+  staffDiscountPct Int
+  isCurrent        Boolean  @default(false)
+  createdAt        DateTime @default(now())
+
+  account Account @relation(fields: [accountId], references: [id], onDelete: Cascade)
+  orders  Order[]
+
+  @@index([accountId, isCurrent])
+}
+
+model MenuItem {
+  id         String   @id @default(cuid())
+  accountId  String
+  name       String
+  category   String?
+  priceCents Int
+  available  Boolean  @default(true)
+  sortOrder  Int      @default(0)
+  createdAt  DateTime @default(now())
+
+  account Account     @relation(fields: [accountId], references: [id], onDelete: Cascade)
+  lines   OrderLine[]
+
+  @@index([accountId, available, sortOrder])
+}
+
+enum OrderStatus {
+  PLACED
+  CLAIMED
+  PAID
+  CANCELLED
+}
+
+model Order {
+  id             String      @id @default(cuid())
+  accountId      String
+  eventId        String
+  token          String      @unique
+  code           String
+  status         OrderStatus @default(PLACED)
+  version        Int         @default(0)
+  idempotencyKey String      @unique
+  staffDiscount  Boolean     @default(false)
+  discountPct    Int         @default(0)
+  subtotalCents  Int         @default(0)
+  giftCents      Int         @default(0)
+  discountCents  Int         @default(0)
+  totalCents     Int         @default(0)
+  note           String?
+  claimedById    String?
+  paidById       String?
+  cancelledById  String?
+  placedAt       DateTime    @default(now())
+  claimedAt      DateTime?
+  paidAt         DateTime?
+  cancelledAt    DateTime?
+  updatedAt      DateTime    @updatedAt
+
+  account     Account     @relation(fields: [accountId], references: [id], onDelete: Cascade)
+  event       Event       @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  claimedBy   User?       @relation("claimedBy", fields: [claimedById], references: [id], onDelete: SetNull)
+  paidBy      User?       @relation("paidBy", fields: [paidById], references: [id], onDelete: SetNull)
+  cancelledBy User?       @relation("cancelledBy", fields: [cancelledById], references: [id], onDelete: SetNull)
+  lines       OrderLine[]
+
+  @@unique([eventId, code])
+  @@index([accountId, eventId, status, placedAt])
+  @@index([accountId, updatedAt])
+}
+
+model OrderLine {
+  id             String  @id @default(cuid())
+  orderId        String
+  menuItemId     String?
+  nameSnapshot   String
+  unitPriceCents Int
+  qty            Int
+  isGift         Boolean @default(false)
+  addedByCashier Boolean @default(false)
+
+  order Order     @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  item  MenuItem? @relation(fields: [menuItemId], references: [id], onDelete: SetNull)
+
+  @@index([orderId])
+}
