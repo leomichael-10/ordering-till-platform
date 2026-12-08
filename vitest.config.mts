@@ -6,5 +6,6 @@ export default defineConfig({
     testTimeout: 30000,
     setupFiles: ['dotenv/config'],
     fileParallelism: false,
+    pool: 'vmForks',
   },
 })
