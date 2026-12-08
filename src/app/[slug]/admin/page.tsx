@@ -8,16 +8,13 @@ export default async function AdminPage({ params }: { params: Promise<{ slug: st
   const cookieValue = (await cookies()).get(SESSION_COOKIE_NAME)?.value
 
   try {
-    const owner = await requireOwner(cookieValue, slug)
-    return (
-      <p>
-        Signed in as {owner.displayName} ({owner.role})
-      </p>
-    )
+    await requireOwner(cookieValue, slug)
   } catch (error) {
     if (error instanceof TenantMismatchError) {
       notFound()
     }
     redirect(`/${slug}/staff`)
   }
+
+  redirect(`/${slug}/admin/menu`)
 }

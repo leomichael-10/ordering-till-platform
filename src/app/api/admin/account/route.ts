@@ -21,6 +21,23 @@ function errorResponse(error: unknown) {
   throw error
 }
 
+export async function GET(request: Request) {
+  const slug = new URL(request.url).searchParams.get('slug')
+  if (typeof slug !== 'string') {
+    return NextResponse.json({ error: 'Not found' }, { status: 404 })
+  }
+
+  let owner
+  try {
+    owner = await requireOwner(readSessionCookie(request), slug)
+  } catch (error) {
+    return errorResponse(error)
+  }
+
+  const account = await prisma.account.findUniqueOrThrow({ where: { id: owner.accountId } })
+  return NextResponse.json(account)
+}
+
 export async function PATCH(request: Request) {
   let body: { slug?: unknown; name?: unknown; currency?: unknown; staffDiscountPct?: unknown; codePrefix?: unknown }
   try {

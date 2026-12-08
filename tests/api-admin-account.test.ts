@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { PATCH } from '../src/app/api/admin/account/route'
+import { GET, PATCH } from '../src/app/api/admin/account/route'
 import { createSessionToken } from '../src/lib/session'
 import { prisma } from '../src/lib/prisma'
 
@@ -18,6 +18,17 @@ async function ownerCookie(slug: string) {
 function withCookie(url: string, cookie: string, init?: RequestInit) {
   return new Request(url, { ...init, headers: { ...init?.headers, cookie: `session=${cookie}` } })
 }
+
+describe('GET /api/admin/account', () => {
+  it("returns the signed-in owner's own account, never the other one", async () => {
+    const { account, cookie } = await ownerCookie('choco')
+    const response = await GET(withCookie('http://localhost/api/admin/account?slug=choco', cookie))
+    expect(response.status).toBe(200)
+    const body = await response.json()
+    expect(body.id).toBe(account.id)
+    expect(body.slug).toBe('choco')
+  })
+})
 
 describe('PATCH /api/admin/account', () => {
   it('updates name, currency, staffDiscountPct and codePrefix', async () => {
