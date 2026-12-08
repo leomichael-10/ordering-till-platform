@@ -1,0 +1,154 @@
+import { describe, it, expect } from 'vitest'
+import { GET, POST } from '../src/app/api/admin/menu/route'
+import { PATCH, DELETE } from '../src/app/api/admin/menu/[id]/route'
+import { createSessionToken } from '../src/lib/session'
+import { prisma } from '../src/lib/prisma'
+
+async function ownerCookie(slug: string) {
+  const account = await prisma.account.findUniqueOrThrow({ where: { slug } })
+  const owner = await prisma.user.findFirstOrThrow({ where: { accountId: account.id, role: 'OWNER' } })
+  const cookie = await createSessionToken({
+    userId: owner.id,
+    accountId: account.id,
+    role: 'OWNER',
+    mustChangePassword: false,
+  })
+  return { account, owner, cookie }
+}
+
+function withCookie(url: string, cookie: string, init?: RequestInit) {
+  return new Request(url, { ...init, headers: { ...init?.headers, cookie: `session=${cookie}` } })
+}
+
+describe('GET /api/admin/menu', () => {
+  it("excludes archived items and the other account's items", async () => {
+    const { account, cookie } = await ownerCookie('choco')
+    const other = await ownerCookie('morabba3-9')
+
+    const archived = await prisma.menuItem.create({
+      data: { accountId: account.id, name: 'Archived Test Item', priceCents: 100, archived: true },
+    })
+    try {
+      const response = await GET(withCookie(`http://localhost/api/admin/menu?slug=choco`, cookie))
+      expect(response.status).toBe(200)
+      const items = await response.json()
+      expect(items.some((i: { id: string }) => i.id === archived.id)).toBe(false)
+      expect(items.some((i: { accountId: string }) => i.accountId === other.account.id)).toBe(false)
+    } finally {
+      await prisma.menuItem.delete({ where: { id: archived.id } })
+    }
+  })
+})
+
+describe('POST /api/admin/menu', () => {
+  it('rejects a negative priceCents', async () => {
+    const { cookie } = await ownerCookie('choco')
+    const response = await POST(
+      withCookie('http://localhost/api/admin/menu', cookie, {
+        method: 'POST',
+        body: JSON.stringify({ slug: 'choco', name: 'Bad Item', priceCents: -100 }),
+      })
+    )
+    expect(response.status).toBe(400)
+  })
+
+  it('rejects a non-integer priceCents', async () => {
+    const { cookie } = await ownerCookie('choco')
+    const response = await POST(
+      withCookie('http://localhost/api/admin/menu', cookie, {
+        method: 'POST',
+        body: JSON.stringify({ slug: 'choco', name: 'Bad Item', priceCents: 450.5 }),
+      })
+    )
+    expect(response.status).toBe(400)
+  })
+
+  it("creates an item scoped to the signed-in owner's account", async () => {
+    const { account, cookie } = await ownerCookie('choco')
+    const response = await POST(
+      withCookie('http://localhost/api/admin/menu', cookie, {
+        method: 'POST',
+        body: JSON.stringify({ slug: 'choco', name: 'Test Mocha', priceCents: 5000 }),
+      })
+    )
+    expect(response.status).toBe(201)
+    const created = await response.json()
+    try {
+      expect(created.accountId).toBe(account.id)
+      expect(created.archived).toBe(false)
+    } finally {
+      await prisma.menuItem.delete({ where: { id: created.id } })
+    }
+  })
+})
+
+describe('PATCH /api/admin/menu/[id]', () => {
+  it("returns 404 for an item belonging to the other account", async () => {
+    const { cookie } = await ownerCookie('choco')
+    const morabba3 = await prisma.account.findUniqueOrThrow({ where: { slug: 'morabba3-9' } })
+    const theirItem = await prisma.menuItem.findFirstOrThrow({ where: { accountId: morabba3.id } })
+
+    const response = await PATCH(
+      withCookie(`http://localhost/api/admin/menu/${theirItem.id}`, cookie, {
+        method: 'PATCH',
+        body: JSON.stringify({ slug: 'choco', priceCents: 1 }),
+      }),
+      { params: Promise.resolve({ id: theirItem.id }) }
+    )
+    expect(response.status).toBe(404)
+    const unchanged = await prisma.menuItem.findUniqueOrThrow({ where: { id: theirItem.id } })
+    expect(unchanged.priceCents).toBe(theirItem.priceCents)
+  })
+})
+
+describe('DELETE /api/admin/menu/[id]', () => {
+  it('hard-deletes an item with no order history', async () => {
+    const { account, cookie } = await ownerCookie('choco')
+    const item = await prisma.menuItem.create({
+      data: { accountId: account.id, name: 'Disposable Item', priceCents: 100 },
+    })
+
+    const response = await DELETE(
+      withCookie(`http://localhost/api/admin/menu/${item.id}?slug=choco`, cookie, { method: 'DELETE' }),
+      { params: Promise.resolve({ id: item.id }) }
+    )
+    expect(response.status).toBe(204)
+    const gone = await prisma.menuItem.findUnique({ where: { id: item.id } })
+    expect(gone).toBeNull()
+  })
+
+  it('soft-deletes (available:false, archived:true) an item that has order lines', async () => {
+    const { account, cookie } = await ownerCookie('choco')
+    const item = await prisma.menuItem.create({
+      data: { accountId: account.id, name: 'Historical Item', priceCents: 100 },
+    })
+    const event = await prisma.event.findFirstOrThrow({ where: { accountId: account.id, isCurrent: true } })
+    const order = await prisma.order.create({
+      data: {
+        accountId: account.id,
+        eventId: event.id,
+        token: `test-token-${item.id}`,
+        code: `TT-${item.id.slice(0, 4)}`,
+        idempotencyKey: `test-idem-${item.id}`,
+      },
+    })
+    const line = await prisma.orderLine.create({
+      data: { orderId: order.id, menuItemId: item.id, nameSnapshot: item.name, unitPriceCents: 100, qty: 1 },
+    })
+
+    try {
+      const response = await DELETE(
+        withCookie(`http://localhost/api/admin/menu/${item.id}?slug=choco`, cookie, { method: 'DELETE' }),
+        { params: Promise.resolve({ id: item.id }) }
+      )
+      expect(response.status).toBe(204)
+      const stillThere = await prisma.menuItem.findUniqueOrThrow({ where: { id: item.id } })
+      expect(stillThere.available).toBe(false)
+      expect(stillThere.archived).toBe(true)
+    } finally {
+      await prisma.orderLine.delete({ where: { id: line.id } })
+      await prisma.order.delete({ where: { id: order.id } })
+      await prisma.menuItem.delete({ where: { id: item.id } })
+    }
+  })
+})

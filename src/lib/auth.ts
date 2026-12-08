@@ -1,5 +1,15 @@
 import { prisma } from './prisma'
-import { verifySessionToken } from './session'
+import { verifySessionToken, SESSION_COOKIE_NAME } from './session'
+
+export function readSessionCookie(request: Request): string | undefined {
+  const header = request.headers.get('cookie')
+  if (!header) return undefined
+  for (const part of header.split(';')) {
+    const [key, ...rest] = part.trim().split('=')
+    if (key === SESSION_COOKIE_NAME) return rest.join('=')
+  }
+  return undefined
+}
 
 export class UnauthenticatedError extends Error {}
 export class TenantMismatchError extends Error {}
