@@ -89,6 +89,11 @@ async function seedAccount(fixture: AccountFixture) {
     },
   })
 
+  await prisma.event.updateMany({
+    where: { accountId: account.id, name: { not: 'First event' }, isCurrent: true },
+    data: { isCurrent: false },
+  })
+
   const existingEvent = await prisma.event.findFirst({
     where: { accountId: account.id, name: 'First event' },
   })
@@ -108,10 +113,6 @@ async function seedAccount(fixture: AccountFixture) {
       },
     })
   }
-  await prisma.event.updateMany({
-    where: { accountId: account.id, name: { not: 'First event' }, isCurrent: true },
-    data: { isCurrent: false },
-  })
 
   for (const [index, item] of fixture.menuItems.entries()) {
     const existingItem = await prisma.menuItem.findFirst({

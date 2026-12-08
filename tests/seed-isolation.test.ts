@@ -117,6 +117,7 @@ describe('re-seeding resets drift from the fixtures', () => {
     const firstEvent = await prisma.event.findFirstOrThrow({
       where: { accountId: choco.id, name: 'First event' },
     })
+    await prisma.event.update({ where: { id: firstEvent.id }, data: { isCurrent: false } })
     const laterEvent = await prisma.event.create({
       data: {
         accountId: choco.id,
@@ -126,8 +127,6 @@ describe('re-seeding resets drift from the fixtures', () => {
       },
     })
     try {
-      await prisma.event.update({ where: { id: firstEvent.id }, data: { isCurrent: false } })
-
       execSync('npm run prisma:seed', { stdio: 'inherit' })
 
       const current = await prisma.event.findMany({ where: { accountId: choco.id, isCurrent: true } })
