@@ -1,0 +1,182 @@
+import { describe, it, expect } from 'vitest'
+import { GET, POST } from '../src/app/api/admin/staff/route'
+import { PATCH } from '../src/app/api/admin/staff/[id]/route'
+import { createSessionToken } from '../src/lib/session'
+import { prisma } from '../src/lib/prisma'
+import argon2 from 'argon2'
+
+async function ownerCookie(slug: string) {
+  const account = await prisma.account.findUniqueOrThrow({ where: { slug } })
+  const owner = await prisma.user.findFirstOrThrow({ where: { accountId: account.id, role: 'OWNER' } })
+  const cookie = await createSessionToken({
+    userId: owner.id,
+    accountId: account.id,
+    role: 'OWNER',
+    mustChangePassword: false,
+  })
+  return { account, owner, cookie }
+}
+
+function withCookie(url: string, cookie: string, init?: RequestInit) {
+  return new Request(url, { ...init, headers: { ...init?.headers, cookie: `session=${cookie}` } })
+}
+
+describe('GET /api/admin/staff', () => {
+  it('returns only the signed-in account\'s users', async () => {
+    const { account, cookie } = await ownerCookie('choco')
+    const response = await GET(withCookie('http://localhost/api/admin/staff?slug=choco', cookie))
+    expect(response.status).toBe(200)
+    const users = await response.json()
+    expect(users.every((u: { accountId: string }) => u.accountId === account.id)).toBe(true)
+  })
+})
+
+describe('POST /api/admin/staff', () => {
+  it('rejects a password under 8 characters', async () => {
+    const { cookie } = await ownerCookie('choco')
+    const response = await POST(
+      withCookie('http://localhost/api/admin/staff', cookie, {
+        method: 'POST',
+        body: JSON.stringify({ slug: 'choco', username: 'shorty', displayName: 'Shorty', role: 'CASHIER', password: 'short' }),
+      })
+    )
+    expect(response.status).toBe(400)
+  })
+
+  it('rejects a duplicate username within the same account', async () => {
+    const { cookie } = await ownerCookie('choco')
+    const response = await POST(
+      withCookie('http://localhost/api/admin/staff', cookie, {
+        method: 'POST',
+        body: JSON.stringify({ slug: 'choco', username: 'omar', displayName: 'Omar Two', role: 'CASHIER', password: 'LongEnough123' }),
+      })
+    )
+    expect(response.status).toBe(409)
+  })
+
+  it('allows the same username that already exists in the other account', async () => {
+    const { account, cookie } = await ownerCookie('choco')
+    const response = await POST(
+      withCookie('http://localhost/api/admin/staff', cookie, {
+        method: 'POST',
+        body: JSON.stringify({ slug: 'choco', username: 'ahmed', displayName: 'Choco Ahmed', role: 'CASHIER', password: 'LongEnough123' }),
+      })
+    )
+    expect(response.status).toBe(201)
+    const created = await response.json()
+    try {
+      expect(created.accountId).toBe(account.id)
+    } finally {
+      await prisma.user.delete({ where: { id: created.id } })
+    }
+  })
+})
+
+describe('PATCH /api/admin/staff/[id]', () => {
+  it('rejects a reset password under 8 characters', async () => {
+    const { cookie, owner } = await ownerCookie('choco')
+    const cashier = await prisma.user.findFirstOrThrow({ where: { accountId: owner.accountId, role: 'CASHIER' } })
+    const response = await PATCH(
+      withCookie(`http://localhost/api/admin/staff/${cashier.id}`, cookie, {
+        method: 'PATCH',
+        body: JSON.stringify({ slug: 'choco', password: 'short' }),
+      }),
+      { params: Promise.resolve({ id: cashier.id }) }
+    )
+    expect(response.status).toBe(400)
+  })
+
+  it('sets mustChangePassword back to true when the password is reset', async () => {
+    const { cookie, owner } = await ownerCookie('choco')
+    const cashier = await prisma.user.findFirstOrThrow({ where: { accountId: owner.accountId, role: 'CASHIER' } })
+    const originalHash = cashier.passwordHash
+    try {
+      const response = await PATCH(
+        withCookie(`http://localhost/api/admin/staff/${cashier.id}`, cookie, {
+          method: 'PATCH',
+          body: JSON.stringify({ slug: 'choco', password: 'NewStartingPass123' }),
+        }),
+        { params: Promise.resolve({ id: cashier.id }) }
+      )
+      expect(response.status).toBe(200)
+      const updated = await prisma.user.findUniqueOrThrow({ where: { id: cashier.id } })
+      expect(updated.mustChangePassword).toBe(true)
+      expect(await argon2.verify(updated.passwordHash, 'NewStartingPass123')).toBe(true)
+    } finally {
+      await prisma.user.update({ where: { id: cashier.id }, data: { passwordHash: originalHash, mustChangePassword: true } })
+    }
+  })
+
+  it("returns 404 for a user belonging to the other account", async () => {
+    const { cookie } = await ownerCookie('choco')
+    const morabba3 = await prisma.account.findUniqueOrThrow({ where: { slug: 'morabba3-9' } })
+    const theirUser = await prisma.user.findFirstOrThrow({ where: { accountId: morabba3.id, role: 'CASHIER' } })
+
+    const response = await PATCH(
+      withCookie(`http://localhost/api/admin/staff/${theirUser.id}`, cookie, {
+        method: 'PATCH',
+        body: JSON.stringify({ slug: 'choco', displayName: 'Hacked Name' }),
+      }),
+      { params: Promise.resolve({ id: theirUser.id }) }
+    )
+    expect(response.status).toBe(404)
+    const unchanged = await prisma.user.findUniqueOrThrow({ where: { id: theirUser.id } })
+    expect(unchanged.displayName).toBe(theirUser.displayName)
+  })
+
+  it('refuses to deactivate the last active owner', async () => {
+    const { cookie, owner } = await ownerCookie('choco')
+    const response = await PATCH(
+      withCookie(`http://localhost/api/admin/staff/${owner.id}`, cookie, {
+        method: 'PATCH',
+        body: JSON.stringify({ slug: 'choco', active: false }),
+      }),
+      { params: Promise.resolve({ id: owner.id }) }
+    )
+    expect(response.status).toBe(400)
+    const unchanged = await prisma.user.findUniqueOrThrow({ where: { id: owner.id } })
+    expect(unchanged.active).toBe(true)
+  })
+
+  it('refuses to demote the last active owner to CASHIER', async () => {
+    const { cookie, owner } = await ownerCookie('choco')
+    const response = await PATCH(
+      withCookie(`http://localhost/api/admin/staff/${owner.id}`, cookie, {
+        method: 'PATCH',
+        body: JSON.stringify({ slug: 'choco', role: 'CASHIER' }),
+      }),
+      { params: Promise.resolve({ id: owner.id }) }
+    )
+    expect(response.status).toBe(400)
+    const unchanged = await prisma.user.findUniqueOrThrow({ where: { id: owner.id } })
+    expect(unchanged.role).toBe('OWNER')
+  })
+
+  it('allows deactivating an owner when another active owner still exists', async () => {
+    const { account, cookie, owner } = await ownerCookie('choco')
+    const secondOwnerHash = await argon2.hash('SecondOwner123')
+    const secondOwner = await prisma.user.create({
+      data: {
+        accountId: account.id,
+        username: 'second-owner-test',
+        displayName: 'Second Owner',
+        passwordHash: secondOwnerHash,
+        role: 'OWNER',
+        mustChangePassword: false,
+      },
+    })
+    try {
+      const response = await PATCH(
+        withCookie(`http://localhost/api/admin/staff/${owner.id}`, cookie, {
+          method: 'PATCH',
+          body: JSON.stringify({ slug: 'choco', active: false }),
+        }),
+        { params: Promise.resolve({ id: owner.id }) }
+      )
+      expect(response.status).toBe(200)
+    } finally {
+      await prisma.user.update({ where: { id: owner.id }, data: { active: true } })
+      await prisma.user.delete({ where: { id: secondOwner.id } })
+    }
+  })
+})
