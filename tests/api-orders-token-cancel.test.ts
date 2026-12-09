@@ -57,6 +57,7 @@ describe('POST /api/orders/[token]/cancel', () => {
       expect(response.status).toBe(409)
       const unchanged = await prisma.order.findUniqueOrThrow({ where: { token: order.token } })
       expect(unchanged.status).toBe('CLAIMED')
+      expect(unchanged.version).toBe(0)
       expect(unchanged.cancelledAt).toBeNull()
     } finally {
       await cleanup(order.id)
@@ -70,16 +71,22 @@ describe('POST /api/orders/[token]/cancel', () => {
       expect(response.status).toBe(409)
       const unchanged = await prisma.order.findUniqueOrThrow({ where: { token: order.token } })
       expect(unchanged.status).toBe('PAID')
+      expect(unchanged.version).toBe(0)
+      expect(unchanged.cancelledAt).toBeNull()
     } finally {
       await cleanup(order.id)
     }
   })
 
-  it('returns 409 on an already-cancelled order instead of erroring', async () => {
+  it('returns 409 on an already-cancelled order instead of erroring, and leaves it untouched', async () => {
     const { order } = await createTestOrder('choco', { status: 'CANCELLED' })
     try {
       const response = await cancelRequest(order.token)
       expect(response.status).toBe(409)
+      const unchanged = await prisma.order.findUniqueOrThrow({ where: { token: order.token } })
+      expect(unchanged.status).toBe('CANCELLED')
+      expect(unchanged.version).toBe(0)
+      expect(unchanged.cancelledAt).toBeNull()
     } finally {
       await cleanup(order.id)
     }

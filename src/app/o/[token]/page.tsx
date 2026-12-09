@@ -4,10 +4,29 @@ import { TicketPageClient } from './TicketPageClient'
 
 export default async function TicketPage({ params }: { params: Promise<{ token: string }> }) {
   const { token } = await params
-  const order = await prisma.order.findUnique({ where: { token }, select: { id: true } })
+  const order = await prisma.order.findUnique({
+    where: { token },
+    include: {
+      account: { select: { name: true, currency: true } },
+      lines: { select: { nameSnapshot: true, unitPriceCents: true, qty: true, isGift: true } },
+    },
+  })
   if (!order) {
     notFound()
   }
 
-  return <TicketPageClient token={token} />
+  const initialOrder = {
+    token: order.token,
+    code: order.code,
+    status: order.status,
+    businessName: order.account.name,
+    currency: order.account.currency,
+    lines: order.lines,
+    subtotalCents: order.subtotalCents,
+    giftCents: order.giftCents,
+    discountCents: order.discountCents,
+    totalCents: order.totalCents,
+  }
+
+  return <TicketPageClient token={token} initialOrder={initialOrder} />
 }

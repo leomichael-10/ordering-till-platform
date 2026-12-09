@@ -29,13 +29,23 @@ function formatPrice(cents: number, currency: string): string {
   return `${(cents / 100).toFixed(2)} ${currency}`
 }
 
-export function TicketPageClient({ token }: { token: string }) {
-  const [order, setOrder] = useState<TicketOrder | null>(null)
+function isTicketOrder(body: unknown): body is TicketOrder {
+  return (
+    typeof body === 'object' && body !== null &&
+    typeof (body as { status?: unknown }).status === 'string' &&
+    Array.isArray((body as { lines?: unknown }).lines)
+  )
+}
+
+export function TicketPageClient({ token, initialOrder }: { token: string; initialOrder: TicketOrder }) {
+  const [order, setOrder] = useState<TicketOrder>(initialOrder)
   const [cancelling, setCancelling] = useState(false)
+  const [cancelError, setCancelError] = useState<string | null>(null)
   const canvasRef = useRef<HTMLCanvasElement>(null)
-  const statusRef = useRef<OrderStatus | null>(null)
+  const statusRef = useRef<OrderStatus>(initialOrder.status)
 
   useEffect(() => {
+    if (statusRef.current === 'PAID' || statusRef.current === 'CANCELLED') return
     let cancelled = false
 
     async function poll() {
@@ -51,7 +61,6 @@ export function TicketPageClient({ token }: { token: string }) {
       }
     }
 
-    poll()
     const interval = setInterval(() => {
       if (statusRef.current === 'PAID' || statusRef.current === 'CANCELLED') {
         clearInterval(interval)
@@ -69,7 +78,7 @@ export function TicketPageClient({ token }: { token: string }) {
   useEffect(() => {
     if (canvasRef.current) {
       const url = `${process.env.NEXT_PUBLIC_BASE_URL}/o/${token}`
-      QRCode.toCanvas(canvasRef.current, url, { width: 240 })
+      QRCode.toCanvas(canvasRef.current, url, { width: 240, errorCorrectionLevel: 'M' }).catch(() => {})
     }
   }, [token])
 
@@ -81,18 +90,21 @@ export function TicketPageClient({ token }: { token: string }) {
 
   async function handleCancel() {
     setCancelling(true)
+    setCancelError(null)
     try {
       const response = await fetch(`/api/orders/${token}/cancel`, { method: 'POST' })
       const body = await response.json()
-      statusRef.current = body.status
-      setOrder(body)
+      if (isTicketOrder(body)) {
+        statusRef.current = body.status
+        setOrder(body)
+      } else {
+        setCancelError('Could not cancel the order. Please try again.')
+      }
+    } catch {
+      setCancelError('Could not cancel the order. Please try again.')
     } finally {
       setCancelling(false)
     }
-  }
-
-  if (!order) {
-    return <p className="p-6 text-sm text-black/60 dark:text-white/60">Loading…</p>
   }
 
   return (
@@ -100,28 +112,48 @@ export function TicketPageClient({ token }: { token: string }) {
       <h1 className="mb-4 text-xl font-semibold">{order.businessName}</h1>
 
       <div className="mb-4 rounded bg-white p-4 text-center">
-        <canvas ref={canvasRef} width={240} height={240} />
+        <canvas ref={canvasRef} width={240} height={240} className="mx-auto" />
         <p className="mt-2 text-2xl font-bold text-black">{order.code}</p>
       </div>
 
       <p className="mb-4 rounded bg-black/5 p-3 text-center font-medium dark:bg-white/10">{STATUS_COPY[order.status]}</p>
 
-      <ul className="mb-4 space-y-1">
+      <ul className="mb-2 space-y-1">
         {order.lines.map((line, i) => (
           <li key={i} className="flex justify-between text-sm">
             <span>
               {line.qty}× {line.nameSnapshot}
               {line.isGift && ' (gift)'}
             </span>
-            <span>{formatPrice(line.unitPriceCents * line.qty, order.currency)}</span>
+            <span>{line.isGift ? formatPrice(0, order.currency) : formatPrice(line.unitPriceCents * line.qty, order.currency)}</span>
           </li>
         ))}
       </ul>
 
-      <p className="mb-6 flex justify-between text-lg font-semibold">
-        <span>Total</span>
-        <span>{formatPrice(order.totalCents, order.currency)}</span>
-      </p>
+      <div className="mb-6 space-y-1 text-sm">
+        <p className="flex justify-between">
+          <span>Subtotal</span>
+          <span>{formatPrice(order.subtotalCents, order.currency)}</span>
+        </p>
+        {order.giftCents > 0 && (
+          <p className="flex justify-between text-black/60 dark:text-white/60">
+            <span>Gifts</span>
+            <span>−{formatPrice(order.giftCents, order.currency)}</span>
+          </p>
+        )}
+        {order.discountCents > 0 && (
+          <p className="flex justify-between text-black/60 dark:text-white/60">
+            <span>Staff discount</span>
+            <span>−{formatPrice(order.discountCents, order.currency)}</span>
+          </p>
+        )}
+        <p className="flex justify-between text-lg font-semibold">
+          <span>Total</span>
+          <span>{formatPrice(order.totalCents, order.currency)}</span>
+        </p>
+      </div>
+
+      {cancelError && <p className="mb-4 text-sm text-red-700 dark:text-red-400">{cancelError}</p>}
 
       <button
         onClick={handleCancel}
