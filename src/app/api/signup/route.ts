@@ -4,6 +4,7 @@ import argon2 from 'argon2'
 import { prisma } from '../../../lib/prisma'
 import { createSessionToken, SESSION_COOKIE_NAME } from '../../../lib/session'
 import { defaultCodePrefix } from '../../../lib/codePrefix'
+import { checkRateLimit, getClientIp } from '../../../lib/rateLimit'
 
 const SIXTEEN_HOURS_SECONDS = 16 * 60 * 60
 const RESERVED_SLUGS = ['api', 'signup', 'o', 'admin', 'till', 'staff', '_next']
@@ -18,6 +19,11 @@ type SignupBody = {
 }
 
 export async function POST(request: Request) {
+  const rateLimit = await checkRateLimit(`signup:${getClientIp(request)}`, 3, 60 * 60 * 1000)
+  if (!rateLimit.allowed) {
+    return NextResponse.json({ error: 'Too many requests' }, { status: 429 })
+  }
+
   let body: SignupBody
   try {
     body = (await request.json()) as SignupBody

@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server'
 import argon2 from 'argon2'
 import { prisma } from '../../../../../lib/prisma'
 import { createSessionToken, SESSION_COOKIE_NAME } from '../../../../../lib/session'
+import { checkRateLimit, getClientIp } from '../../../../../lib/rateLimit'
 
 const SIXTEEN_HOURS_SECONDS = 16 * 60 * 60
 
@@ -15,6 +16,11 @@ function invalidCredentialsResponse() {
 }
 
 export async function POST(request: Request, { params }: { params: Promise<{ slug: string }> }) {
+  const rateLimit = await checkRateLimit(`session:${getClientIp(request)}`, 5, 60 * 1000)
+  if (!rateLimit.allowed) {
+    return NextResponse.json({ error: 'Too many requests' }, { status: 429 })
+  }
+
   const { slug } = await params
 
   let body: { username?: unknown; password?: unknown }

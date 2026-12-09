@@ -3,8 +3,10 @@ import { POST } from '../src/app/api/signup/route'
 import { prisma } from '../src/lib/prisma'
 import { defaultCodePrefix } from '../src/lib/codePrefix'
 
-function signupRequest(body: unknown) {
-  return POST(new Request('http://localhost/api/signup', { method: 'POST', body: JSON.stringify(body) }))
+function signupRequest(body: unknown, ip: string = crypto.randomUUID()) {
+  return POST(new Request('http://localhost/api/signup', {
+    method: 'POST', body: JSON.stringify(body), headers: { 'x-forwarded-for': ip },
+  }))
 }
 
 const validInviteCode = process.env.INVITE_CODE as string
@@ -37,7 +39,9 @@ describe('POST /api/signup', () => {
   })
 
   it('rejects malformed JSON instead of crashing', async () => {
-    const response = await POST(new Request('http://localhost/api/signup', { method: 'POST', body: 'not json' }))
+    const response = await POST(new Request('http://localhost/api/signup', {
+      method: 'POST', body: 'not json', headers: { 'x-forwarded-for': crypto.randomUUID() },
+    }))
     expect(response.status).toBe(400)
   })
 
@@ -94,6 +98,27 @@ describe('POST /api/signup', () => {
       expect(account.codePrefix).toBe(defaultCodePrefix(slug))
     } finally {
       await prisma.account.deleteMany({ where: { slug: 'phase2-test-biz-happy-path' } })
+    }
+  })
+})
+
+describe('rate limiting', () => {
+  it('returns 429 after 3 signup attempts from the same IP within an hour', async () => {
+    const ip = crypto.randomUUID()
+    const slugs: string[] = []
+    const attempt = () => {
+      const slug = `rl-${crypto.randomUUID()}`
+      slugs.push(slug)
+      return signupRequest({ businessName: 'X', slug, username: 'owner', password: 'StartingPass123', inviteCode: validInviteCode }, ip)
+    }
+    try {
+      await attempt()
+      await attempt()
+      await attempt()
+      const fourth = await attempt()
+      expect(fourth.status).toBe(429)
+    } finally {
+      await prisma.account.deleteMany({ where: { slug: { in: slugs } } })
     }
   })
 })

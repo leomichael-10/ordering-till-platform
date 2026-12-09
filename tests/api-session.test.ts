@@ -3,9 +3,11 @@ import { POST } from '../src/app/api/b/[slug]/session/route'
 import { verifySessionToken } from '../src/lib/session'
 import { prisma } from '../src/lib/prisma'
 
-function sessionRequest(slug: string, body: unknown) {
+function sessionRequest(slug: string, body: unknown, ip: string = crypto.randomUUID()) {
   return POST(
-    new Request(`http://localhost/api/b/${slug}/session`, { method: 'POST', body: JSON.stringify(body) }),
+    new Request(`http://localhost/api/b/${slug}/session`, {
+      method: 'POST', body: JSON.stringify(body), headers: { 'x-forwarded-for': ip },
+    }),
     { params: Promise.resolve({ slug }) }
   )
 }
@@ -24,8 +26,9 @@ describe('POST /api/b/[slug]/session', () => {
   })
 
   it('returns the same status and body shape for an unknown username as for a wrong password', async () => {
-    const unknownUser = await sessionRequest('choco', { username: 'nobody', password: 'whatever123' })
-    const wrongPassword = await sessionRequest('choco', { username: 'omar', password: 'wrongpassword123' })
+    const ip = crypto.randomUUID()
+    const unknownUser = await sessionRequest('choco', { username: 'nobody', password: 'whatever123' }, ip)
+    const wrongPassword = await sessionRequest('choco', { username: 'omar', password: 'wrongpassword123' }, ip)
     expect(unknownUser.status).toBe(wrongPassword.status)
     expect(await unknownUser.json()).toEqual(await wrongPassword.json())
   })
@@ -35,8 +38,9 @@ describe('POST /api/b/[slug]/session', () => {
     const omar = await prisma.user.findUniqueOrThrow({ where: { accountId_username: { accountId: choco.id, username: 'omar' } } })
     await prisma.user.update({ where: { id: omar.id }, data: { active: false } })
     try {
-      const deactivated = await sessionRequest('choco', { username: 'omar', password: 'ChocoCashier123' })
-      const wrongPassword = await sessionRequest('choco', { username: 'omar', password: 'wrongpassword123' })
+      const ip = crypto.randomUUID()
+      const deactivated = await sessionRequest('choco', { username: 'omar', password: 'ChocoCashier123' }, ip)
+      const wrongPassword = await sessionRequest('choco', { username: 'omar', password: 'wrongpassword123' }, ip)
       expect(deactivated.status).toBe(wrongPassword.status)
       expect(await deactivated.json()).toEqual(await wrongPassword.json())
     } finally {
@@ -46,7 +50,9 @@ describe('POST /api/b/[slug]/session', () => {
 
   it('rejects malformed JSON instead of crashing', async () => {
     const response = await POST(
-      new Request('http://localhost/api/b/choco/session', { method: 'POST', body: 'not json' }),
+      new Request('http://localhost/api/b/choco/session', {
+        method: 'POST', body: 'not json', headers: { 'x-forwarded-for': crypto.randomUUID() },
+      }),
       { params: Promise.resolve({ slug: 'choco' }) }
     )
     expect(response.status).toBe(401)
@@ -55,5 +61,16 @@ describe('POST /api/b/[slug]/session', () => {
   it('rejects a request missing username or password instead of crashing', async () => {
     const response = await sessionRequest('choco', {})
     expect(response.status).toBe(401)
+  })
+})
+
+describe('rate limiting', () => {
+  it('returns 429 after 5 sign-in attempts from the same IP within a minute', async () => {
+    const ip = crypto.randomUUID()
+    for (let i = 0; i < 5; i++) {
+      await sessionRequest('choco', { username: 'omar', password: 'wrongpassword123' }, ip)
+    }
+    const sixth = await sessionRequest('choco', { username: 'omar', password: 'wrongpassword123' }, ip)
+    expect(sixth.status).toBe(429)
   })
 })
