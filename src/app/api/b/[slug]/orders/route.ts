@@ -17,7 +17,8 @@ function isValidCartLine(line: unknown): line is CartLine {
     typeof line === 'object' && line !== null &&
     typeof (line as { menuItemId?: unknown }).menuItemId === 'string' &&
     Number.isInteger((line as { qty?: unknown }).qty) &&
-    (line as { qty: number }).qty >= 1
+    (line as { qty: number }).qty >= 1 &&
+    (line as { qty: number }).qty <= 99
   )
 }
 
@@ -38,8 +39,8 @@ export async function POST(request: Request, { params }: { params: Promise<{ slu
 
   const { idempotencyKey, lines } = body
   if (
-    typeof idempotencyKey !== 'string' || idempotencyKey.length === 0 ||
-    !Array.isArray(lines) || lines.length === 0 ||
+    typeof idempotencyKey !== 'string' || idempotencyKey.length === 0 || idempotencyKey.length > 100 ||
+    !Array.isArray(lines) || lines.length === 0 || lines.length > 50 ||
     !lines.every(isValidCartLine)
   ) {
     return NextResponse.json({ error: 'Missing or invalid fields' }, { status: 400 })
@@ -69,8 +70,8 @@ export async function POST(request: Request, { params }: { params: Promise<{ slu
 
   const resolvedLines: { line: CartLine; item: { id: string; name: string; priceCents: number } }[] = []
   for (const line of cartLines) {
-    const item = await prisma.menuItem.findUnique({ where: { id: line.menuItemId } })
-    if (!item || item.accountId !== account.id || item.archived || !item.available) {
+    const item = await prisma.menuItem.findFirst({ where: { id: line.menuItemId, accountId: account.id } })
+    if (!item || item.archived || !item.available) {
       return NextResponse.json(
         { error: 'Item no longer available', menuItemId: line.menuItemId, ...(item ? { name: item.name } : {}) },
         { status: 409 }
@@ -124,6 +125,9 @@ export async function POST(request: Request, { params }: { params: Promise<{ slu
       // (eventId, code) suffix collided — tell which by checking for the winner.
       const winner = await prisma.order.findUnique({ where: { idempotencyKey } })
       if (winner) {
+        if (winner.accountId !== account.id) {
+          return NextResponse.json({ error: 'Not found' }, { status: 404 })
+        }
         return NextResponse.json(
           { token: winner.token, code: winner.code, totalCents: winner.totalCents },
           { status: 201 }

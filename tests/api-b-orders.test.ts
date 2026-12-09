@@ -92,6 +92,78 @@ describe('POST /api/b/[slug]/orders', () => {
     expect(leaked).toBeNull()
   })
 
+  it("does not leak another account's menu item name in the dropped-item 409", async () => {
+    const chocoItem = await prisma.menuItem.findFirstOrThrow({ where: { account: { slug: 'choco' } } })
+    const response = await orderRequest('morabba3-9', { idempotencyKey: crypto.randomUUID(), lines: [{ menuItemId: chocoItem.id, qty: 1 }] })
+    const body = await response.json()
+    expect(body.name).toBeUndefined()
+  })
+
+  it("resolves a true concurrent double-submit across two different accounts to one order and one 404, never leaking the winner's order to the loser", async () => {
+    const choco = await prisma.account.findUniqueOrThrow({ where: { slug: 'choco' } })
+    const morabba3 = await prisma.account.findUniqueOrThrow({ where: { slug: 'morabba3-9' } })
+    const chocoItem = await prisma.menuItem.findFirstOrThrow({ where: { accountId: choco.id, available: true, archived: false } })
+    const morabba3Item = await prisma.menuItem.findFirstOrThrow({ where: { accountId: morabba3.id, available: true, archived: false } })
+    const idempotencyKey = crypto.randomUUID()
+    const [chocoResponse, morabba3Response] = await Promise.all([
+      orderRequest('choco', { idempotencyKey, lines: [{ menuItemId: chocoItem.id, qty: 1 }] }),
+      orderRequest('morabba3-9', { idempotencyKey, lines: [{ menuItemId: morabba3Item.id, qty: 1 }] }),
+    ])
+    const statuses = [chocoResponse.status, morabba3Response.status].sort()
+    try {
+      expect(statuses).toEqual([201, 404])
+      const winner = [chocoResponse, morabba3Response].find((r) => r.status === 201)!
+      const winnerBody = await winner.json()
+      const order = await prisma.order.findUniqueOrThrow({ where: { idempotencyKey } })
+      expect(order.token).toBe(winnerBody.token)
+    } finally {
+      const order = await prisma.order.findUnique({ where: { idempotencyKey } })
+      if (order) {
+        await prisma.orderLine.deleteMany({ where: { orderId: order.id } })
+        await prisma.order.delete({ where: { id: order.id } })
+      }
+    }
+  })
+
+  it('rejects a cart with more than 50 lines', async () => {
+    const choco = await prisma.account.findUniqueOrThrow({ where: { slug: 'choco' } })
+    const item = await prisma.menuItem.findFirstOrThrow({ where: { accountId: choco.id, available: true, archived: false } })
+    const lines = Array.from({ length: 51 }, () => ({ menuItemId: item.id, qty: 1 }))
+    const response = await orderRequest('choco', { idempotencyKey: crypto.randomUUID(), lines })
+    expect(response.status).toBe(400)
+  })
+
+  it('rejects a line with qty over 99', async () => {
+    const choco = await prisma.account.findUniqueOrThrow({ where: { slug: 'choco' } })
+    const item = await prisma.menuItem.findFirstOrThrow({ where: { accountId: choco.id, available: true, archived: false } })
+    const response = await orderRequest('choco', { idempotencyKey: crypto.randomUUID(), lines: [{ menuItemId: item.id, qty: 100 }] })
+    expect(response.status).toBe(400)
+  })
+
+  it('rejects an idempotency key over 100 characters', async () => {
+    const choco = await prisma.account.findUniqueOrThrow({ where: { slug: 'choco' } })
+    const item = await prisma.menuItem.findFirstOrThrow({ where: { accountId: choco.id, available: true, archived: false } })
+    const response = await orderRequest('choco', { idempotencyKey: 'x'.repeat(101), lines: [{ menuItemId: item.id, qty: 1 }] })
+    expect(response.status).toBe(400)
+  })
+
+  it('rejects an order when the account has no current event at all', async () => {
+    const morabba3 = await prisma.account.findUniqueOrThrow({ where: { slug: 'morabba3-9' } })
+    const item = await prisma.menuItem.findFirstOrThrow({ where: { accountId: morabba3.id, available: true, archived: false } })
+    const currentEvent = await prisma.event.findFirst({ where: { accountId: morabba3.id, isCurrent: true } })
+    if (currentEvent) {
+      await prisma.event.update({ where: { id: currentEvent.id }, data: { isCurrent: false } })
+    }
+    try {
+      const response = await orderRequest('morabba3-9', { idempotencyKey: crypto.randomUUID(), lines: [{ menuItemId: item.id, qty: 1 }] })
+      expect(response.status).toBe(409)
+    } finally {
+      if (currentEvent) {
+        await prisma.event.update({ where: { id: currentEvent.id }, data: { isCurrent: true } })
+      }
+    }
+  })
+
   it('rejects an empty cart', async () => {
     const response = await orderRequest('choco', { idempotencyKey: crypto.randomUUID(), lines: [] })
     expect(response.status).toBe(400)

@@ -22,10 +22,23 @@ describe('computeTotals', () => {
   })
 
   it('rounds the order-level discount with Math.round, not by summing per-line roundings', () => {
-    // non-gift subtotal 125 at 50% = 62.5 -> Math.round rounds this to 63, not 62
-    const result = computeTotals([{ unitPriceCents: 125, qty: 1, isGift: false }], true, 50)
-    expect(result.discountCents).toBe(63)
-    expect(result.totalCents).toBe(62)
+    // Two lines of 125 at 50%: order-level rounds once on the 250 subtotal -> 125.
+    // Summing per-line roundings would give round(62.5)+round(62.5) = 63+63 = 126 instead.
+    const lines = [
+      { unitPriceCents: 125, qty: 1, isGift: false },
+      { unitPriceCents: 125, qty: 1, isGift: false },
+    ]
+    const result = computeTotals(lines, true, 50)
+    expect(result.discountCents).toBe(125)
+    expect(result.totalCents).toBe(125)
+  })
+
+  it('rounds a discount correctly even when pct/100 is not exactly representable as a float', () => {
+    // 35% of 90 is exactly 31.5, which should round to 32. Computing pct/100 first
+    // (0.35) loses precision and yields 31.499999999999996, rounding down to 31.
+    const result = computeTotals([{ unitPriceCents: 90, qty: 1, isGift: false }], true, 35)
+    expect(result.discountCents).toBe(32)
+    expect(result.totalCents).toBe(58)
   })
 
   it('applies no discount when staffDiscount is false, even with a nonzero pct', () => {
