@@ -1,0 +1,68 @@
+import { describe, it, expect } from 'vitest'
+import { GET } from '../src/app/api/b/[slug]/menu/route'
+import { prisma } from '../src/lib/prisma'
+
+function menuRequest(slug: string) {
+  return GET(new Request(`http://localhost/api/b/${slug}/menu`), { params: Promise.resolve({ slug }) })
+}
+
+describe('GET /api/b/[slug]/menu', () => {
+  it('returns 404 for an unknown slug', async () => {
+    const response = await menuRequest('no-such-business')
+    expect(response.status).toBe(404)
+  })
+
+  it("returns only the named account's items, including an unavailable one, excluding archived", async () => {
+    const choco = await prisma.account.findUniqueOrThrow({ where: { slug: 'choco' } })
+    const morabba3 = await prisma.account.findUniqueOrThrow({ where: { slug: 'morabba3-9' } })
+    const soldOut = await prisma.menuItem.create({ data: { accountId: choco.id, name: 'Sold Out Item', priceCents: 100, available: false } })
+    const archived = await prisma.menuItem.create({ data: { accountId: choco.id, name: 'Archived Item', priceCents: 100, archived: true } })
+    try {
+      const response = await menuRequest('choco')
+      expect(response.status).toBe(200)
+      const body = await response.json()
+      expect(body.items.every((i: { id: string }) => i.id !== morabba3.id)).toBe(true)
+      const soldOutInResponse = body.items.find((i: { id: string }) => i.id === soldOut.id)
+      expect(soldOutInResponse?.available).toBe(false)
+      expect(body.items.some((i: { id: string }) => i.id === archived.id)).toBe(false)
+    } finally {
+      await prisma.menuItem.delete({ where: { id: soldOut.id } })
+      await prisma.menuItem.delete({ where: { id: archived.id } })
+    }
+  })
+
+  it('treats having no current event as ordering closed, with no items', async () => {
+    const choco = await prisma.account.findUniqueOrThrow({ where: { slug: 'choco' } })
+    const currentEvent = await prisma.event.findFirstOrThrow({ where: { accountId: choco.id, isCurrent: true } })
+    await prisma.event.update({ where: { id: currentEvent.id }, data: { isCurrent: false } })
+    try {
+      const response = await menuRequest('choco')
+      expect(response.status).toBe(200)
+      const body = await response.json()
+      expect(body.orderingOpen).toBe(false)
+      expect(body.items).toEqual([])
+    } finally {
+      await prisma.event.update({ where: { id: currentEvent.id }, data: { isCurrent: true } })
+    }
+  })
+
+  it('reflects orderingOpen from the current event', async () => {
+    const choco = await prisma.account.findUniqueOrThrow({ where: { slug: 'choco' } })
+    const currentEvent = await prisma.event.findFirstOrThrow({ where: { accountId: choco.id, isCurrent: true } })
+    await prisma.event.update({ where: { id: currentEvent.id }, data: { orderingOpen: false } })
+    try {
+      const response = await menuRequest('choco')
+      const body = await response.json()
+      expect(body.orderingOpen).toBe(false)
+    } finally {
+      await prisma.event.update({ where: { id: currentEvent.id }, data: { orderingOpen: true } })
+    }
+  })
+
+  it("never returns the other account's items", async () => {
+    const response = await menuRequest('morabba3-9')
+    const body = await response.json()
+    const chocoItem = await prisma.menuItem.findFirstOrThrow({ where: { account: { slug: 'choco' } } })
+    expect(body.items.some((i: { id: string }) => i.id === chocoItem.id)).toBe(false)
+  })
+})
