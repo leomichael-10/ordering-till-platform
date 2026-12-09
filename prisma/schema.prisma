@@ -134,6 +134,14 @@ model Order {
   @@index([accountId, updatedAt])
 }
 
+model RateLimitHit {
+  id        String   @id @default(cuid())
+  key       String
+  createdAt DateTime @default(now())
+
+  @@index([key, createdAt])
+}
+
 model OrderLine {
   id             String  @id @default(cuid())
   orderId        String
