@@ -16,6 +16,18 @@ async function ownerCookie(slug: string) {
   return { account, owner, cookie }
 }
 
+async function cashierCookie(slug: string) {
+  const account = await prisma.account.findUniqueOrThrow({ where: { slug } })
+  const cashier = await prisma.user.findFirstOrThrow({ where: { accountId: account.id, role: 'CASHIER' } })
+  const cookie = await createSessionToken({
+    userId: cashier.id,
+    accountId: account.id,
+    role: 'CASHIER',
+    mustChangePassword: false,
+  })
+  return { account, cashier, cookie }
+}
+
 function withCookie(url: string, cookie: string, init?: RequestInit) {
   return new Request(url, { ...init, headers: { ...init?.headers, cookie: `session=${cookie}` } })
 }
@@ -27,6 +39,18 @@ describe('GET /api/admin/events', () => {
     expect(response.status).toBe(200)
     const events = await response.json()
     expect(events.every((e: { accountId: string }) => e.accountId === account.id)).toBe(true)
+  })
+
+  it('returns 403 when a cashier calls it', async () => {
+    const { cookie } = await cashierCookie('choco')
+    const response = await GET(withCookie('http://localhost/api/admin/events?slug=choco', cookie))
+    expect(response.status).toBe(403)
+  })
+
+  it("returns 404 when the slug doesn't match the signed-in account", async () => {
+    const { cookie } = await ownerCookie('choco')
+    const response = await GET(withCookie('http://localhost/api/admin/events?slug=morabba3-9', cookie))
+    expect(response.status).toBe(404)
   })
 })
 
@@ -116,6 +140,22 @@ describe('PATCH /api/admin/events/[id]', () => {
       { params: Promise.resolve({ id: currentEvent.id }) }
     )
     expect(negative.status).toBe(400)
+  })
+
+  it('returns 403 when a cashier calls it', async () => {
+    const { account } = await ownerCookie('choco')
+    const currentEvent = await prisma.event.findFirstOrThrow({ where: { accountId: account.id, isCurrent: true } })
+    const { cookie } = await cashierCookie('choco')
+    const response = await PATCH(
+      withCookie(`http://localhost/api/admin/events/${currentEvent.id}`, cookie, {
+        method: 'PATCH',
+        body: JSON.stringify({ slug: 'choco', orderingOpen: false }),
+      }),
+      { params: Promise.resolve({ id: currentEvent.id }) }
+    )
+    expect(response.status).toBe(403)
+    const unchanged = await prisma.event.findUniqueOrThrow({ where: { id: currentEvent.id } })
+    expect(unchanged.orderingOpen).toBe(currentEvent.orderingOpen)
   })
 
   it("returns 404 for an event belonging to the other account", async () => {

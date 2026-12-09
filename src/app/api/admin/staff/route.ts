@@ -8,6 +8,7 @@ import {
   UnauthenticatedError,
   TenantMismatchError,
   ForbiddenRoleError,
+  userPublicSelect,
 } from '../../../../lib/auth'
 
 function errorResponse(error: unknown) {
@@ -36,7 +37,7 @@ export async function GET(request: Request) {
     return errorResponse(error)
   }
 
-  const users = await prisma.user.findMany({ where: { accountId: owner.accountId } })
+  const users = await prisma.user.findMany({ where: { accountId: owner.accountId }, select: userPublicSelect })
   return NextResponse.json(users)
 }
 
@@ -80,6 +81,7 @@ export async function POST(request: Request) {
         passwordHash,
         mustChangePassword: true,
       },
+      select: userPublicSelect,
     })
     return NextResponse.json(created, { status: 201 })
   } catch (error) {

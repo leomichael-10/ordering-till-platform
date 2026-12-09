@@ -80,7 +80,6 @@ export function EventsClient({ slug }: { slug: string }) {
                 <p>
                   {event.name} {event.isCurrent ? <span className="text-xs font-semibold text-green-700 dark:text-green-400">CURRENT</span> : null}
                 </p>
-                <p className="text-xs text-black/50 dark:text-white/50">Staff discount {event.staffDiscountPct}%</p>
               </div>
               <label className="flex items-center gap-1 text-sm">
                 <input
@@ -89,6 +88,27 @@ export function EventsClient({ slug }: { slug: string }) {
                   onChange={(e) => handlePatch(event.id, { orderingOpen: e.target.checked })}
                 />
                 Ordering open
+              </label>
+              <label className="flex items-center gap-1 text-sm">
+                Staff discount
+                <input
+                  key={`discount-${event.id}-${event.staffDiscountPct}`}
+                  type="number"
+                  min={0}
+                  max={100}
+                  defaultValue={event.staffDiscountPct}
+                  className="w-16 bg-transparent"
+                  onBlur={(e) => {
+                    const raw = e.target.value.trim()
+                    const value = Number(raw)
+                    if (raw === '' || !Number.isInteger(value) || value < 0 || value > 100) {
+                      e.target.value = String(event.staffDiscountPct)
+                      return
+                    }
+                    if (value !== event.staffDiscountPct) handlePatch(event.id, { staffDiscountPct: value })
+                  }}
+                />
+                %
               </label>
               {!event.isCurrent ? (
                 <button onClick={() => handlePatch(event.id, { isCurrent: true })} className="text-sm">

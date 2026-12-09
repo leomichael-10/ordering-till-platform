@@ -7,6 +7,7 @@ import {
   UnauthenticatedError,
   TenantMismatchError,
   ForbiddenRoleError,
+  userPublicSelect,
 } from '../../../../../lib/auth'
 
 function errorResponse(error: unknown) {
@@ -83,6 +84,7 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
       ...(body.active !== undefined ? { active: body.active as boolean } : {}),
       ...(passwordHash !== undefined ? { passwordHash, mustChangePassword: true } : {}),
     },
+    select: userPublicSelect,
   })
   return NextResponse.json(updated)
 }

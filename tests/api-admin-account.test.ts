@@ -15,6 +15,18 @@ async function ownerCookie(slug: string) {
   return { account, owner, cookie }
 }
 
+async function cashierCookie(slug: string) {
+  const account = await prisma.account.findUniqueOrThrow({ where: { slug } })
+  const cashier = await prisma.user.findFirstOrThrow({ where: { accountId: account.id, role: 'CASHIER' } })
+  const cookie = await createSessionToken({
+    userId: cashier.id,
+    accountId: account.id,
+    role: 'CASHIER',
+    mustChangePassword: false,
+  })
+  return { account, cashier, cookie }
+}
+
 function withCookie(url: string, cookie: string, init?: RequestInit) {
   return new Request(url, { ...init, headers: { ...init?.headers, cookie: `session=${cookie}` } })
 }
@@ -27,6 +39,18 @@ describe('GET /api/admin/account', () => {
     const body = await response.json()
     expect(body.id).toBe(account.id)
     expect(body.slug).toBe('choco')
+  })
+
+  it('returns 403 when a cashier calls it', async () => {
+    const { cookie } = await cashierCookie('choco')
+    const response = await GET(withCookie('http://localhost/api/admin/account?slug=choco', cookie))
+    expect(response.status).toBe(403)
+  })
+
+  it("returns 404 when the slug doesn't match the signed-in account", async () => {
+    const { cookie } = await ownerCookie('choco')
+    const response = await GET(withCookie('http://localhost/api/admin/account?slug=morabba3-9', cookie))
+    expect(response.status).toBe(404)
   })
 })
 
@@ -74,6 +98,30 @@ describe('PATCH /api/admin/account', () => {
       })
     )
     expect(response.status).toBe(400)
+  })
+
+  it('rejects a codePrefix containing non-alphanumeric characters', async () => {
+    const { cookie } = await ownerCookie('choco')
+    const response = await PATCH(
+      withCookie('http://localhost/api/admin/account', cookie, {
+        method: 'PATCH',
+        body: JSON.stringify({ slug: 'choco', codePrefix: '-A' }),
+      })
+    )
+    expect(response.status).toBe(400)
+  })
+
+  it('returns 403 when a cashier calls it', async () => {
+    const { cookie } = await cashierCookie('choco')
+    const response = await PATCH(
+      withCookie('http://localhost/api/admin/account', cookie, {
+        method: 'PATCH',
+        body: JSON.stringify({ slug: 'choco', name: 'Hacked By Cashier' }),
+      })
+    )
+    expect(response.status).toBe(403)
+    const unchanged = await prisma.account.findUniqueOrThrow({ where: { slug: 'choco' } })
+    expect(unchanged.name).not.toBe('Hacked By Cashier')
   })
 
   it("never touches the other account's row", async () => {

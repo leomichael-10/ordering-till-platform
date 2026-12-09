@@ -15,6 +15,18 @@ export class UnauthenticatedError extends Error {}
 export class TenantMismatchError extends Error {}
 export class ForbiddenRoleError extends Error {}
 
+export const userPublicSelect = {
+  id: true,
+  accountId: true,
+  username: true,
+  displayName: true,
+  role: true,
+  active: true,
+  mustChangePassword: true,
+  lastLoginAt: true,
+  createdAt: true,
+} as const
+
 export async function requireStaff(
   cookieValue: string | undefined,
   slug: string

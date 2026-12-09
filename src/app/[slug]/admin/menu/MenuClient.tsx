@@ -70,6 +70,7 @@ export function MenuClient({ slug }: { slug: string }) {
     if (!response.ok) {
       const body = await response.json().catch(() => ({}))
       setError(body.error ?? 'Could not update the item.')
+      await load()
       return
     }
     await load()
@@ -100,15 +101,32 @@ export function MenuClient({ slug }: { slug: string }) {
           {items.map((item) => (
             <li key={item.id} className="flex flex-wrap items-center gap-3 rounded border border-black/10 p-3 dark:border-white/10">
               <input
+                key={`name-${item.id}-${item.name}`}
                 className="min-w-0 flex-1 bg-transparent"
                 defaultValue={item.name}
-                onBlur={(e) => e.target.value !== item.name && handleUpdate(item.id, { name: e.target.value })}
+                onBlur={(e) => {
+                  const value = e.target.value.trim()
+                  if (value === '') {
+                    e.target.value = item.name
+                    return
+                  }
+                  if (value !== item.name) handleUpdate(item.id, { name: value })
+                }}
               />
               <input
+                key={`price-${item.id}-${item.priceCents}`}
                 type="number"
                 className="w-24 bg-transparent"
                 defaultValue={item.priceCents}
-                onBlur={(e) => Number(e.target.value) !== item.priceCents && handleUpdate(item.id, { priceCents: Number(e.target.value) })}
+                onBlur={(e) => {
+                  const raw = e.target.value.trim()
+                  const value = Number(raw)
+                  if (raw === '' || !Number.isInteger(value) || value < 0) {
+                    e.target.value = String(item.priceCents)
+                    return
+                  }
+                  if (value !== item.priceCents) handleUpdate(item.id, { priceCents: value })
+                }}
               />
               <label className="flex items-center gap-1 text-sm">
                 <input

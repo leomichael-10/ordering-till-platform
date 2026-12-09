@@ -16,6 +16,18 @@ async function ownerCookie(slug: string) {
   return { account, owner, cookie }
 }
 
+async function cashierCookie(slug: string) {
+  const account = await prisma.account.findUniqueOrThrow({ where: { slug } })
+  const cashier = await prisma.user.findFirstOrThrow({ where: { accountId: account.id, role: 'CASHIER' } })
+  const cookie = await createSessionToken({
+    userId: cashier.id,
+    accountId: account.id,
+    role: 'CASHIER',
+    mustChangePassword: false,
+  })
+  return { account, cashier, cookie }
+}
+
 function withCookie(url: string, cookie: string, init?: RequestInit) {
   return new Request(url, { ...init, headers: { ...init?.headers, cookie: `session=${cookie}` } })
 }
@@ -37,6 +49,18 @@ describe('GET /api/admin/menu', () => {
     } finally {
       await prisma.menuItem.delete({ where: { id: archived.id } })
     }
+  })
+
+  it('returns 403 when a cashier calls it', async () => {
+    const { cookie } = await cashierCookie('choco')
+    const response = await GET(withCookie('http://localhost/api/admin/menu?slug=choco', cookie))
+    expect(response.status).toBe(403)
+  })
+
+  it("returns 404 when the slug doesn't match the signed-in account", async () => {
+    const { cookie } = await ownerCookie('choco')
+    const response = await GET(withCookie('http://localhost/api/admin/menu?slug=morabba3-9', cookie))
+    expect(response.status).toBe(404)
   })
 })
 
@@ -83,6 +107,70 @@ describe('POST /api/admin/menu', () => {
 })
 
 describe('PATCH /api/admin/menu/[id]', () => {
+  it('rejects a negative priceCents', async () => {
+    const { account, cookie } = await ownerCookie('choco')
+    const item = await prisma.menuItem.create({
+      data: { accountId: account.id, name: 'Patch Validation Item', priceCents: 100 },
+    })
+    try {
+      const response = await PATCH(
+        withCookie(`http://localhost/api/admin/menu/${item.id}`, cookie, {
+          method: 'PATCH',
+          body: JSON.stringify({ slug: 'choco', priceCents: -100 }),
+        }),
+        { params: Promise.resolve({ id: item.id }) }
+      )
+      expect(response.status).toBe(400)
+      const unchanged = await prisma.menuItem.findUniqueOrThrow({ where: { id: item.id } })
+      expect(unchanged.priceCents).toBe(100)
+    } finally {
+      await prisma.menuItem.delete({ where: { id: item.id } })
+    }
+  })
+
+  it('rejects a non-integer priceCents', async () => {
+    const { account, cookie } = await ownerCookie('choco')
+    const item = await prisma.menuItem.create({
+      data: { accountId: account.id, name: 'Patch Validation Item 2', priceCents: 100 },
+    })
+    try {
+      const response = await PATCH(
+        withCookie(`http://localhost/api/admin/menu/${item.id}`, cookie, {
+          method: 'PATCH',
+          body: JSON.stringify({ slug: 'choco', priceCents: 450.5 }),
+        }),
+        { params: Promise.resolve({ id: item.id }) }
+      )
+      expect(response.status).toBe(400)
+      const unchanged = await prisma.menuItem.findUniqueOrThrow({ where: { id: item.id } })
+      expect(unchanged.priceCents).toBe(100)
+    } finally {
+      await prisma.menuItem.delete({ where: { id: item.id } })
+    }
+  })
+
+  it('returns 403 when a cashier calls it', async () => {
+    const { account } = await ownerCookie('choco')
+    const item = await prisma.menuItem.create({
+      data: { accountId: account.id, name: 'Patch Validation Item 3', priceCents: 100 },
+    })
+    const { cookie } = await cashierCookie('choco')
+    try {
+      const response = await PATCH(
+        withCookie(`http://localhost/api/admin/menu/${item.id}`, cookie, {
+          method: 'PATCH',
+          body: JSON.stringify({ slug: 'choco', priceCents: 999 }),
+        }),
+        { params: Promise.resolve({ id: item.id }) }
+      )
+      expect(response.status).toBe(403)
+      const unchanged = await prisma.menuItem.findUniqueOrThrow({ where: { id: item.id } })
+      expect(unchanged.priceCents).toBe(100)
+    } finally {
+      await prisma.menuItem.delete({ where: { id: item.id } })
+    }
+  })
+
   it("returns 404 for an item belonging to the other account", async () => {
     const { cookie } = await ownerCookie('choco')
     const morabba3 = await prisma.account.findUniqueOrThrow({ where: { slug: 'morabba3-9' } })

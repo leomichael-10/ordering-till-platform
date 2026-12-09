@@ -69,8 +69,8 @@ export async function PATCH(request: Request) {
   ) {
     return NextResponse.json({ error: 'staffDiscountPct must be an integer between 0 and 100' }, { status: 400 })
   }
-  if (body.codePrefix !== undefined && (typeof body.codePrefix !== 'string' || body.codePrefix.length !== 2)) {
-    return NextResponse.json({ error: 'codePrefix must be exactly 2 characters' }, { status: 400 })
+  if (body.codePrefix !== undefined && (typeof body.codePrefix !== 'string' || !/^[A-Za-z0-9]{2}$/.test(body.codePrefix))) {
+    return NextResponse.json({ error: 'codePrefix must be exactly 2 letters or digits' }, { status: 400 })
   }
 
   const updated = await prisma.account.update({
