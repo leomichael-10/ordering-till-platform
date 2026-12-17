@@ -1,5 +1,5 @@
 import { prisma } from './prisma'
-import { verifySessionToken, SESSION_COOKIE_NAME } from './session'
+import { verifySessionToken, SESSION_COOKIE_NAME, type StaffRole } from './session'
 
 export function readSessionCookie(request: Request): string | undefined {
   const header = request.headers.get('cookie')
@@ -30,7 +30,7 @@ export const userPublicSelect = {
 export async function requireStaff(
   cookieValue: string | undefined,
   slug: string
-): Promise<{ userId: string; accountId: string; role: 'OWNER' | 'CASHIER'; displayName: string }> {
+): Promise<{ userId: string; accountId: string; role: StaffRole; displayName: string }> {
   if (!cookieValue) {
     throw new UnauthenticatedError('No session cookie')
   }
@@ -63,3 +63,24 @@ export async function requireOwner(
   }
   return { ...staff, role: 'OWNER' }
 }
+
+/**
+ * requireStaff plus a role check. Used by the till (CASHIER, OWNER) and the waiter screen
+ * (WAITER, OWNER). Owners are allowed everywhere so a business can test every screen with
+ * its own setup login.
+ */
+export async function requireRole<R extends StaffRole>(
+  cookieValue: string | undefined,
+  slug: string,
+  roles: readonly R[]
+): Promise<{ userId: string; accountId: string; role: R; displayName: string }> {
+  const staff = await requireStaff(cookieValue, slug)
+  if (!(roles as readonly StaffRole[]).includes(staff.role)) {
+    throw new ForbiddenRoleError(`One of these roles is required: ${roles.join(', ')}`)
+  }
+  return { ...staff, role: staff.role as R }
+}
+
+export const TILL_ROLES = ['OWNER', 'CASHIER'] as const
+export const ORDER_TAKING_ROLES = ['OWNER', 'CASHIER', 'WAITER'] as const
+

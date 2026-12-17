@@ -63,7 +63,7 @@ export async function POST(request: Request) {
   if (
     typeof body.username !== 'string' || body.username.trim().length === 0 ||
     typeof body.displayName !== 'string' || body.displayName.trim().length === 0 ||
-    (body.role !== 'OWNER' && body.role !== 'CASHIER') ||
+    (body.role !== 'OWNER' && body.role !== 'CASHIER' && body.role !== 'WAITER') ||
     typeof body.password !== 'string' || body.password.length < 8
   ) {
     return NextResponse.json({ error: 'Missing or invalid fields' }, { status: 400 })

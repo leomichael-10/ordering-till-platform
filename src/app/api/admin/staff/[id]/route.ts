@@ -52,8 +52,8 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
   if (body.displayName !== undefined && (typeof body.displayName !== 'string' || body.displayName.trim().length === 0)) {
     return NextResponse.json({ error: 'displayName must be a non-empty string' }, { status: 400 })
   }
-  if (body.role !== undefined && body.role !== 'OWNER' && body.role !== 'CASHIER') {
-    return NextResponse.json({ error: 'role must be OWNER or CASHIER' }, { status: 400 })
+  if (body.role !== undefined && body.role !== 'OWNER' && body.role !== 'CASHIER' && body.role !== 'WAITER') {
+    return NextResponse.json({ error: 'role must be OWNER, CASHIER or WAITER' }, { status: 400 })
   }
   if (body.active !== undefined && typeof body.active !== 'boolean') {
     return NextResponse.json({ error: 'active must be a boolean' }, { status: 400 })
@@ -64,7 +64,7 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
 
   const losingOwnerStatus =
     user.role === 'OWNER' &&
-    ((body.active === false) || (body.role === 'CASHIER'))
+    ((body.active === false) || (body.role !== undefined && body.role !== 'OWNER'))
   if (losingOwnerStatus) {
     const otherActiveOwners = await prisma.user.count({
       where: { accountId: owner.accountId, role: 'OWNER', active: true, id: { not: id } },
@@ -80,7 +80,7 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
     where: { id },
     data: {
       ...(body.displayName !== undefined ? { displayName: body.displayName as string } : {}),
-      ...(body.role !== undefined ? { role: body.role as 'OWNER' | 'CASHIER' } : {}),
+      ...(body.role !== undefined ? { role: body.role as 'OWNER' | 'CASHIER' | 'WAITER' } : {}),
       ...(body.active !== undefined ? { active: body.active as boolean } : {}),
       ...(passwordHash !== undefined ? { passwordHash, mustChangePassword: true } : {}),
     },

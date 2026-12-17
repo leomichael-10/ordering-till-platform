@@ -27,5 +27,6 @@ export async function GET(_request: Request, { params }: { params: Promise<{ tok
     giftCents: order.giftCents,
     discountCents: order.discountCents,
     totalCents: order.totalCents,
+    collectedAt: order.collectedAt,
   })
 }

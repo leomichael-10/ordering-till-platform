@@ -1,0 +1,285 @@
+import { describe, it, expect, afterAll } from 'vitest'
+import { NextRequest } from 'next/server'
+import { prisma } from '../src/lib/prisma'
+import { createSessionToken } from '../src/lib/session'
+import { createAdminToken } from '../src/lib/adminSession'
+import middleware from '../src/middleware'
+import { POST as createStaffOrder } from '../src/app/api/staff/orders/route'
+import { GET as myToday } from '../src/app/api/staff/me/today/route'
+import { GET as tillLookup } from '../src/app/api/till/lookup/route'
+import { GET as printQueue } from '../src/app/api/till/print-queue/route'
+import { POST as markPrinted } from '../src/app/api/till/orders/[id]/printed/route'
+import { POST as handOver } from '../src/app/api/till/orders/[id]/hand-over/route'
+import { POST as pay } from '../src/app/api/till/orders/[id]/pay/route'
+import { POST as customerOrder } from '../src/app/api/b/[slug]/orders/route'
+import { GET as adminOverview } from '../src/app/api/platform-admin/overview/route'
+import { POST as adminSignIn } from '../src/app/api/platform-admin/session/route'
+import { parseLookupQuery } from '../src/lib/lookupQuery'
+import { cairoDayRange } from '../src/lib/cairoDay'
+import { businessStats } from '../src/lib/staffStats'
+
+const createdOrderIds: string[] = []
+
+afterAll(async () => {
+  await prisma.orderLine.deleteMany({ where: { orderId: { in: createdOrderIds } } })
+  await prisma.order.deleteMany({ where: { id: { in: createdOrderIds } } })
+  await prisma.platformAdmin.deleteMany({ where: { username: { startsWith: 'test-admin-' } } })
+})
+
+async function cookieFor(slug: string, username: string) {
+  const account = await prisma.account.findUniqueOrThrow({ where: { slug } })
+  const user = await prisma.user.findUniqueOrThrow({ where: { accountId_username: { accountId: account.id, username } } })
+  return createSessionToken({ userId: user.id, accountId: account.id, role: user.role, mustChangePassword: false })
+}
+
+function jsonRequest(url: string, cookie: string | undefined, body?: unknown, cookieName = 'session') {
+  return new Request(`http://localhost${url}`, {
+    method: body === undefined ? 'GET' : 'POST',
+    headers: { 'Content-Type': 'application/json', 'x-forwarded-for': crypto.randomUUID(), ...(cookie ? { cookie: `${cookieName}=${cookie}` } : {}) },
+    ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+  })
+}
+
+const idParams = (id: string) => ({ params: Promise.resolve({ id }) })
+
+async function firstItem(slug: string) {
+  const account = await prisma.account.findUniqueOrThrow({ where: { slug } })
+  return prisma.menuItem.findFirstOrThrow({ where: { accountId: account.id, available: true, archived: false } })
+}
+
+async function waiterOrder(slug = 'choco', username = 'sara', staffDiscount = false) {
+  const item = await firstItem(slug)
+  const response = await createStaffOrder(
+    jsonRequest('/api/staff/orders', await cookieFor(slug, username), {
+      slug, idempotencyKey: crypto.randomUUID(), lines: [{ menuItemId: item.id, qty: 2 }], staffDiscount,
+    })
+  )
+  const body = await response.json()
+  if (body.id) createdOrderIds.push(body.id)
+  return { response, body, item }
+}
+
+describe('waiter orders', () => {
+  it('creates a PAID order stamped with the waiter, with server totals and a QR token', async () => {
+    const { response, body, item } = await waiterOrder()
+    expect(response.status).toBe(201)
+    expect(body.status).toBe('PAID')
+    expect(body.totalCents).toBe(item.priceCents * 2)
+    expect(body.token).toMatch(/^[A-Za-z0-9_-]{22}$/)
+    expect(body.takenBy).toEqual({ name: 'Sara', role: 'WAITER' })
+    const order = await prisma.order.findUniqueOrThrow({ where: { id: body.id } })
+    const sara = await prisma.user.findFirstOrThrow({ where: { username: 'sara' } })
+    expect(order.createdById).toBe(sara.id)
+    expect(order.paidById).toBe(sara.id)
+    expect(order.paidAt).not.toBeNull()
+  })
+
+  it('applies the event staff discount when asked', async () => {
+    const { body, item } = await waiterOrder('choco', 'sara', true)
+    expect(body.staffDiscount).toBe(true)
+    expect(body.totalCents).toBe(item.priceCents * 2 - Math.round((30 * item.priceCents * 2) / 100))
+  })
+
+  it("returns 404 when a Choco waiter's session is used against Morabba3-9", async () => {
+    const item = await firstItem('morabba3-9')
+    const response = await createStaffOrder(
+      jsonRequest('/api/staff/orders', await cookieFor('choco', 'sara'), {
+        slug: 'morabba3-9', idempotencyKey: crypto.randomUUID(), lines: [{ menuItemId: item.id, qty: 1 }],
+      })
+    )
+    expect(response.status).toBe(404)
+  })
+
+  it("refuses another business's menu item", async () => {
+    const foreign = await firstItem('morabba3-9')
+    const response = await createStaffOrder(
+      jsonRequest('/api/staff/orders', await cookieFor('choco', 'sara'), {
+        slug: 'choco', idempotencyKey: crypto.randomUUID(), lines: [{ menuItemId: foreign.id, qty: 1 }],
+      })
+    )
+    expect(response.status).toBe(409)
+  })
+
+  it("shows the waiter their own figures for today", async () => {
+    const before = await (await myToday(jsonRequest('/api/staff/me/today?slug=choco', await cookieFor('choco', 'sara')))).json()
+    const { body } = await waiterOrder()
+    const after = await (await myToday(jsonRequest('/api/staff/me/today?slug=choco', await cookieFor('choco', 'sara')))).json()
+    expect(after.ordersTaken).toBe(before.ordersTaken + 1)
+    expect(after.salesCents).toBe(before.salesCents + body.totalCents)
+  })
+})
+
+describe('the till', () => {
+  it('does not let a waiter use the till', async () => {
+    const response = await tillLookup(jsonRequest('/api/till/lookup?slug=choco&q=CH-0000', await cookieFor('choco', 'sara')))
+    expect(response.status).toBe(403)
+  })
+
+  it('finds an order by the scanned URL, the bare token, and the code with or without prefix', async () => {
+    const { body } = await waiterOrder()
+    const omar = await cookieFor('choco', 'omar')
+    const suffix = body.code.split('-')[1]
+    for (const q of [`https://example.com/o/${body.token}`, body.token, body.code, suffix.toLowerCase()]) {
+      const response = await tillLookup(jsonRequest(`/api/till/lookup?slug=choco&q=${encodeURIComponent(q)}`, omar))
+      expect(response.status).toBe(200)
+      expect((await response.json()).id).toBe(body.id)
+    }
+  })
+
+  it("returns 404 for another business's QR", async () => {
+    const { body } = await waiterOrder('morabba3-9', 'mona')
+    const response = await tillLookup(jsonRequest(`/api/till/lookup?slug=choco&q=${encodeURIComponent(`/o/${body.token}`)}`, await cookieFor('choco', 'omar')))
+    expect(response.status).toBe(404)
+  })
+
+  it('lets exactly one till claim the printing of an order', async () => {
+    const { body } = await waiterOrder()
+    const omar = await cookieFor('choco', 'omar')
+    const queue = await (await printQueue(jsonRequest('/api/till/print-queue?slug=choco', omar))).json()
+    expect(queue.orders.map((o: { id: string }) => o.id)).toContain(body.id)
+
+    const [first, second] = await Promise.all([
+      markPrinted(jsonRequest(`/api/till/orders/${body.id}/printed`, omar, { slug: 'choco' }), idParams(body.id)),
+      markPrinted(jsonRequest(`/api/till/orders/${body.id}/printed`, omar, { slug: 'choco' }), idParams(body.id)),
+    ])
+    const results = [(await first.json()).print, (await second.json()).print].sort()
+    expect(results).toEqual([false, true])
+
+    const after = await (await printQueue(jsonRequest('/api/till/print-queue?slug=choco', omar))).json()
+    expect(after.orders.map((o: { id: string }) => o.id)).not.toContain(body.id)
+  })
+
+  it('hands an order over once, and refuses a second hand-over', async () => {
+    const { body } = await waiterOrder()
+    const omar = await cookieFor('choco', 'omar')
+    const first = await handOver(jsonRequest(`/api/till/orders/${body.id}/hand-over`, omar, { slug: 'choco' }), idParams(body.id))
+    expect(first.status).toBe(200)
+    const firstBody = await first.json()
+    expect(firstBody.collectedBy).toBe('Omar')
+    const second = await handOver(jsonRequest(`/api/till/orders/${body.id}/hand-over`, omar, { slug: 'choco' }), idParams(body.id))
+    expect(second.status).toBe(409)
+  })
+
+  it("returns 404 when handing over another business's order", async () => {
+    const { body } = await waiterOrder('morabba3-9', 'mona')
+    const response = await handOver(
+      jsonRequest(`/api/till/orders/${body.id}/hand-over`, await cookieFor('choco', 'omar'), { slug: 'choco' }),
+      idParams(body.id)
+    )
+    expect(response.status).toBe(404)
+  })
+
+  it("takes cash for a customer's own order once, at the current version", async () => {
+    const item = await firstItem('choco')
+    const placed = await customerOrder(
+      jsonRequest('/api/b/choco/orders', undefined, { idempotencyKey: crypto.randomUUID(), lines: [{ menuItemId: item.id, qty: 1 }] }),
+      { params: Promise.resolve({ slug: 'choco' }) }
+    )
+    const { token } = await placed.json()
+    const order = await prisma.order.findUniqueOrThrow({ where: { token } })
+    createdOrderIds.push(order.id)
+    const omar = await cookieFor('choco', 'omar')
+
+    const first = await pay(jsonRequest(`/api/till/orders/${order.id}/pay`, omar, { slug: 'choco', version: order.version }), idParams(order.id))
+    expect(first.status).toBe(200)
+    expect((await first.json()).status).toBe('PAID')
+    const again = await pay(jsonRequest(`/api/till/orders/${order.id}/pay`, omar, { slug: 'choco', version: order.version }), idParams(order.id))
+    expect(again.status).toBe(409)
+    const stored = await prisma.order.findUniqueOrThrow({ where: { id: order.id } })
+    expect(stored.createdById).toBeNull()
+  })
+})
+
+describe('per-staff numbers', () => {
+  it('counts sales, discounted orders and hand-overs per person for the Cairo day', async () => {
+    const choco = await prisma.account.findUniqueOrThrow({ where: { slug: 'choco' } })
+    const day = cairoDayRange()
+    const before = await businessStats(choco.id, { kind: 'day', ...day })
+    const plain = await waiterOrder()
+    const discounted = await waiterOrder('choco', 'sara', true)
+    await handOver(jsonRequest(`/api/till/orders/${plain.body.id}/hand-over`, await cookieFor('choco', 'omar'), { slug: 'choco' }), idParams(plain.body.id))
+    const after = await businessStats(choco.id, { kind: 'day', ...day })
+
+    const saraBefore = before.staff.find((row) => row.username === 'sara')!
+    const saraAfter = after.staff.find((row) => row.username === 'sara')!
+    expect(saraAfter.ordersTaken - saraBefore.ordersTaken).toBe(2)
+    expect(saraAfter.salesCents - saraBefore.salesCents).toBe(plain.body.totalCents + discounted.body.totalCents)
+    expect(saraAfter.discountedOrders - saraBefore.discountedOrders).toBe(1)
+    const omarBefore = before.staff.find((row) => row.username === 'omar')!
+    const omarAfter = after.staff.find((row) => row.username === 'omar')!
+    expect(omarAfter.handedOver - omarBefore.handedOver).toBe(1)
+    expect(after.staff.some((row) => row.username === 'mona')).toBe(false)
+  })
+})
+
+describe('middleware sends each role to its own screen', () => {
+  function requestFor(path: string, cookie: string) {
+    const request = new NextRequest(new URL(path, 'http://localhost'))
+    request.cookies.set('session', cookie)
+    return request
+  }
+
+  it('sends a waiter from the till to the waiter screen', async () => {
+    const cookie = await createSessionToken({ userId: 'u', accountId: 'a', role: 'WAITER', mustChangePassword: false })
+    expect((await middleware(requestFor('/choco/till', cookie))).headers.get('location')).toContain('/choco/waiter')
+    expect((await middleware(requestFor('/choco/admin', cookie))).headers.get('location')).toContain('/choco/waiter')
+    expect((await middleware(requestFor('/choco/waiter', cookie))).status).toBe(200)
+  })
+
+  it('sends a cashier from the waiter screen to the till', async () => {
+    const cookie = await createSessionToken({ userId: 'u', accountId: 'a', role: 'CASHIER', mustChangePassword: false })
+    expect((await middleware(requestFor('/choco/waiter', cookie))).headers.get('location')).toContain('/choco/till')
+  })
+})
+
+describe('the cross-business admin', () => {
+  it('signs in with its own login and sees every linked business', async () => {
+    const response = await adminSignIn(jsonRequest('/api/platform-admin/session', undefined, { username: 'admin', password: 'AdminDemo123' }))
+    expect(response.status).toBe(200)
+    const cookie = /admin_session=([^;]+)/.exec(response.headers.get('set-cookie') ?? '')![1]
+    const overview = await (await adminOverview(jsonRequest('/api/platform-admin/overview', cookie, undefined, 'admin_session'))).json()
+    expect(overview.businesses.map((b: { slug: string }) => b.slug).sort()).toEqual(['choco', 'morabba3-9'])
+  })
+
+  it('rejects a wrong password', async () => {
+    const response = await adminSignIn(jsonRequest('/api/platform-admin/session', undefined, { username: 'admin', password: 'wrong-password' }))
+    expect(response.status).toBe(401)
+  })
+
+  it('shows an admin only the businesses linked to it', async () => {
+    const choco = await prisma.account.findUniqueOrThrow({ where: { slug: 'choco' } })
+    const admin = await prisma.platformAdmin.create({
+      data: { username: `test-admin-${crypto.randomUUID()}`, displayName: 'Test', passwordHash: 'x', accounts: { create: { accountId: choco.id } } },
+    })
+    const overview = await (await adminOverview(jsonRequest('/api/platform-admin/overview', await createAdminToken(admin.id), undefined, 'admin_session'))).json()
+    expect(overview.businesses.map((b: { slug: string }) => b.slug)).toEqual(['choco'])
+  })
+
+  it('does not accept a staff session as an admin session', async () => {
+    const response = await adminOverview(jsonRequest('/api/platform-admin/overview', await cookieFor('choco', 'owner'), undefined, 'admin_session'))
+    expect(response.status).toBe(401)
+  })
+})
+
+describe('parseLookupQuery', () => {
+  it('reads URLs, tokens and codes', () => {
+    const token = 'abcdefghijklmnopqrstuv'
+    expect(parseLookupQuery(`https://x.app/o/${token}?a=1`, 'CH')).toEqual({ token })
+    expect(parseLookupQuery(token, 'CH')).toEqual({ token })
+    expect(parseLookupQuery(' ch-4k7p ', 'CH')).toEqual({ code: 'CH-4K7P' })
+    expect(parseLookupQuery('4k7p', 'CH')).toEqual({ code: 'CH-4K7P' })
+    expect(parseLookupQuery('', 'CH')).toBeNull()
+    expect(parseLookupQuery('<script>', 'CH')).toBeNull()
+  })
+})
+
+describe('cairoDayRange', () => {
+  it('covers the Cairo calendar day, in winter and in summer time', () => {
+    expect(cairoDayRange(new Date('2026-12-17T21:30:00Z'))).toMatchObject({
+      label: '2026-12-17', start: new Date('2026-12-16T22:00:00Z'), end: new Date('2026-12-17T22:00:00Z'),
+    })
+    expect(cairoDayRange(new Date('2026-07-01T22:30:00Z'))).toMatchObject({
+      label: '2026-07-02', start: new Date('2026-07-01T21:00:00Z'), end: new Date('2026-07-02T21:00:00Z'),
+    })
+  })
+})

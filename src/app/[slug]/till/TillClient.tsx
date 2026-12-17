@@ -1,0 +1,344 @@
+'use client'
+
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { OrderPad } from '../../../components/staff/OrderPad'
+import { PrintTicket } from '../../../components/staff/PrintTicket'
+import { QrScanner } from '../../../components/staff/QrScanner'
+import { formatCairoTime, formatPrice, takenByLabel, type StaffOrder } from '../../../components/staff/format'
+
+const PRINT_POLL_MS = 3000
+const LIST_POLL_MS = 5000
+
+/**
+ * The cashier's laptop. Three jobs on one screen:
+ *  1. Scan the QR a customer shows (camera, USB scanner or typed code) and hand the order over.
+ *  2. Ring up orders for people in the line ("Cash taken").
+ *  3. With "Print on this laptop" on, print every new paid order as it arrives — waiters' and
+ *     the counter's. The server lets only one till print each order.
+ */
+export function TillClient({
+  slug,
+  displayName,
+  businessName,
+  currency,
+}: {
+  slug: string
+  displayName: string
+  businessName: string
+  currency: string
+}) {
+  const printerKey = `till-printer:${slug}`
+  const [printerOn, setPrinterOn] = useState(false)
+  const [printQueue, setPrintQueue] = useState<StaffOrder[]>([])
+  const [printing, setPrinting] = useState<StaffOrder | null>(null)
+  const claimedRef = useRef(new Set<string>())
+
+  const [offline, setOffline] = useState(false)
+  const [recent, setRecent] = useState<StaffOrder[]>([])
+  const [query, setQuery] = useState('')
+  const [cameraOpen, setCameraOpen] = useState(false)
+  const [found, setFound] = useState<StaffOrder | null>(null)
+  const [lookupMessage, setLookupMessage] = useState<string | null>(null)
+  const [busy, setBusy] = useState(false)
+  const [lastCounterOrder, setLastCounterOrder] = useState<StaffOrder | null>(null)
+  const inputRef = useRef<HTMLInputElement>(null)
+
+  useEffect(() => {
+    setPrinterOn(window.localStorage.getItem(printerKey) === '1')
+  }, [printerKey])
+
+  function togglePrinter() {
+    const next = !printerOn
+    window.localStorage.setItem(printerKey, next ? '1' : '0')
+    setPrinterOn(next)
+  }
+
+  // --- Recent orders list -------------------------------------------------------------
+  const loadRecent = useCallback(async () => {
+    try {
+      const response = await fetch(`/api/till/orders?slug=${encodeURIComponent(slug)}`)
+      if (response.status === 401) {
+        window.location.href = `/${slug}/staff`
+        return
+      }
+      if (!response.ok) throw new Error()
+      setRecent(((await response.json()) as { orders: StaffOrder[] }).orders)
+      setOffline(false)
+    } catch {
+      setOffline(true)
+    }
+  }, [slug])
+
+  useEffect(() => {
+    loadRecent()
+    const timer = setInterval(loadRecent, LIST_POLL_MS)
+    return () => clearInterval(timer)
+  }, [loadRecent])
+
+  // --- Automatic printing -------------------------------------------------------------
+  useEffect(() => {
+    if (!printerOn) return
+    let cancelled = false
+
+    async function poll() {
+      try {
+        const response = await fetch(`/api/till/print-queue?slug=${encodeURIComponent(slug)}`)
+        if (!response.ok) return
+        const { orders } = (await response.json()) as { orders: StaffOrder[] }
+        for (const order of orders) {
+          if (cancelled || claimedRef.current.has(order.id)) continue
+          claimedRef.current.add(order.id)
+          const claim = await fetch(`/api/till/orders/${order.id}/printed`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ slug }),
+          })
+          if (claim.ok && ((await claim.json()) as { print: boolean }).print) {
+            setPrintQueue((queue) => [...queue, order])
+          }
+        }
+      } catch {
+        // Offline: the orders stay unprinted on the server and are picked up on the next poll.
+      }
+    }
+
+    poll()
+    const timer = setInterval(poll, PRINT_POLL_MS)
+    return () => {
+      cancelled = true
+      clearInterval(timer)
+    }
+  }, [printerOn, slug])
+
+  useEffect(() => {
+    if (printing || printQueue.length === 0) return
+    setPrinting(printQueue[0])
+    setPrintQueue((queue) => queue.slice(1))
+  }, [printing, printQueue])
+
+  useEffect(() => {
+    if (!printing) return
+    // Give React a moment to put the ticket on the page, then print it. With Chrome started
+    // with --kiosk-printing this goes straight to the default printer with no dialog.
+    const timer = setTimeout(() => {
+      window.print()
+      setPrinting(null)
+      loadRecent()
+    }, 150)
+    return () => clearTimeout(timer)
+  }, [printing, loadRecent])
+
+  function printAgain(order: StaffOrder) {
+    setPrintQueue((queue) => [...queue, order])
+  }
+
+  // --- Scan / look up -----------------------------------------------------------------
+  async function lookup(text: string) {
+    if (!text.trim()) return
+    setLookupMessage(null)
+    setFound(null)
+    try {
+      const response = await fetch(`/api/till/lookup?slug=${encodeURIComponent(slug)}&q=${encodeURIComponent(text)}`)
+      const body = await response.json()
+      if (response.ok) {
+        setFound(body as StaffOrder)
+        setQuery('')
+      } else {
+        setLookupMessage(body.error ?? 'Not an order for this business')
+      }
+    } catch {
+      setLookupMessage('No connection. Try again.')
+    }
+  }
+
+  const onScan = useCallback(
+    (text: string) => {
+      setCameraOpen(false)
+      lookup(text)
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [slug]
+  )
+
+  async function act(path: 'hand-over' | 'pay') {
+    if (!found || busy) return
+    setBusy(true)
+    try {
+      const response = await fetch(`/api/till/orders/${found.id}/${path}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ slug, version: found.version }),
+      })
+      const body = await response.json()
+      if (response.ok) {
+        setFound(body as StaffOrder)
+        setLookupMessage(path === 'hand-over' ? 'Handed over.' : 'Paid. It will print now.')
+      } else {
+        if (body.order) setFound(body.order as StaffOrder)
+        setLookupMessage(body.error ?? 'That did not work')
+      }
+      loadRecent()
+    } catch {
+      setLookupMessage('No connection. Nothing was changed. Try again.')
+    } finally {
+      setBusy(false)
+      inputRef.current?.focus()
+    }
+  }
+
+  return (
+    <div className="min-h-screen bg-neutral-950 p-4 text-neutral-100">
+      <style>{`
+        #print-area { display: none; }
+        @media print {
+          @page { size: 80mm auto; margin: 3mm; }
+          body * { visibility: hidden !important; }
+          #print-area, #print-area * { visibility: visible !important; }
+          #print-area { display: block; position: absolute; left: 0; top: 0; width: 74mm; }
+        }
+      `}</style>
+      <div id="print-area">{printing && <PrintTicket order={printing} businessName={businessName} currency={currency} />}</div>
+
+      <header className="mb-4 flex flex-wrap items-center justify-between gap-3 border-b border-white/10 pb-3">
+        <div>
+          <h1 className="text-lg font-semibold">{businessName} · Till</h1>
+          <p className="text-sm text-white/60">Signed in as {displayName}</p>
+        </div>
+        <button
+          type="button"
+          onClick={togglePrinter}
+          className={`rounded px-3 py-2 text-sm font-semibold ${printerOn ? 'bg-emerald-600 text-white' : 'bg-white/10'}`}
+        >
+          {printerOn ? 'Printing on this laptop: on' : 'Printing on this laptop: off'}
+        </button>
+      </header>
+      {offline && <p className="mb-3 rounded bg-amber-500/20 p-2 text-sm text-amber-200">Offline. Reconnecting…</p>}
+
+      <div className="grid gap-6 lg:grid-cols-3">
+        <section>
+          <h2 className="mb-2 font-semibold">Scan a customer&apos;s QR</h2>
+          <form
+            onSubmit={(event) => {
+              event.preventDefault()
+              lookup(query)
+            }}
+            className="mb-2 flex gap-2"
+          >
+            <input
+              ref={inputRef}
+              autoFocus
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              placeholder="Scan, or type the code (e.g. 4K7P)"
+              className="min-w-0 flex-1 rounded bg-white/10 px-3 py-2"
+            />
+            <button type="submit" className="rounded bg-white px-3 py-2 font-semibold text-black">
+              Find
+            </button>
+          </form>
+          {cameraOpen ? (
+            <QrScanner onResult={onScan} onClose={() => setCameraOpen(false)} />
+          ) : (
+            <button type="button" onClick={() => setCameraOpen(true)} className="mb-3 text-sm underline">
+              Use the camera
+            </button>
+          )}
+
+          {lookupMessage && <p className="my-2 text-sm text-amber-200">{lookupMessage}</p>}
+
+          {found && (
+            <div className="mt-3 rounded border border-white/15 p-3">
+              <p className="text-3xl font-bold tracking-wider">{found.code}</p>
+              <p className="text-sm text-white/60">{takenByLabel(found)} · {formatCairoTime(found.placedAt)}</p>
+              {found.collectedAt && (
+                <p className="mt-2 rounded bg-red-500/20 p-2 text-sm font-semibold text-red-200">
+                  Already handed over at {formatCairoTime(found.collectedAt)}{found.collectedBy ? ` by ${found.collectedBy}` : ''}
+                </p>
+              )}
+              {found.status === 'CANCELLED' && <p className="mt-2 rounded bg-red-500/20 p-2 text-sm">Cancelled</p>}
+              <ul className="my-3 space-y-1 text-lg">
+                {found.lines.map((line, i) => (
+                  <li key={i}>
+                    {line.qty}× {line.nameSnapshot}
+                  </li>
+                ))}
+              </ul>
+              <p className="mb-3 font-semibold">
+                {formatPrice(found.totalCents, currency)} · {found.status === 'PAID' ? 'paid' : 'not paid yet'}
+              </p>
+              <div className="flex flex-wrap gap-2">
+                {found.status === 'PAID' && !found.collectedAt && (
+                  <button type="button" disabled={busy} onClick={() => act('hand-over')} className="rounded bg-emerald-600 px-4 py-3 font-semibold text-white">
+                    Hand over
+                  </button>
+                )}
+                {(found.status === 'PLACED' || found.status === 'CLAIMED') && (
+                  <button type="button" disabled={busy} onClick={() => act('pay')} className="rounded bg-emerald-600 px-4 py-3 font-semibold text-white">
+                    Cash taken · {formatPrice(found.totalCents, currency)}
+                  </button>
+                )}
+                {found.status === 'PAID' && (
+                  <button type="button" onClick={() => printAgain(found)} className="rounded bg-white/10 px-4 py-3">
+                    Print again
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
+        </section>
+
+        <section>
+          <h2 className="mb-2 font-semibold">Order for the line</h2>
+          {lastCounterOrder && (
+            <p className="mb-3 rounded bg-emerald-600/20 p-2 text-sm">
+              Saved {lastCounterOrder.code} · {formatPrice(lastCounterOrder.totalCents, currency)}
+            </p>
+          )}
+          <OrderPad
+            slug={slug}
+            currency={currency}
+            compact
+            onPlaced={(order) => {
+              setLastCounterOrder(order)
+              loadRecent()
+            }}
+          />
+        </section>
+
+        <section>
+          <h2 className="mb-2 font-semibold">Latest orders</h2>
+          <ul className="space-y-2">
+            {recent.map((order) => (
+              <li key={order.id}>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setFound(order)
+                    setLookupMessage(null)
+                  }}
+                  className="w-full rounded border border-white/10 p-2 text-left"
+                >
+                  <span className="flex justify-between font-semibold">
+                    <span>{order.code}</span>
+                    <span>{formatPrice(order.totalCents, currency)}</span>
+                  </span>
+                  <span className="block text-xs text-white/60">
+                    {takenByLabel(order)} · {formatCairoTime(order.placedAt)} ·{' '}
+                    {order.status !== 'PAID'
+                      ? order.status.toLowerCase()
+                      : order.collectedAt
+                        ? 'handed over'
+                        : order.printedAt
+                          ? 'printed, waiting'
+                          : 'waiting to print'}
+                  </span>
+                </button>
+              </li>
+            ))}
+            {recent.length === 0 && <li className="text-sm text-white/50">No orders yet in this event.</li>}
+          </ul>
+        </section>
+      </div>
+    </div>
+  )
+}

@@ -12,11 +12,13 @@ describe('seed data: tenant isolation', () => {
     expect(accounts).toHaveLength(2)
   })
 
-  it('gives each account exactly one owner and one cashier', async () => {
+  it('gives each account exactly one owner, one cashier and one waiter', async () => {
     for (const slug of SLUGS) {
       const account = await prisma.account.findUniqueOrThrow({ where: { slug } })
       const owners = await prisma.user.count({ where: { accountId: account.id, role: 'OWNER' } })
       const cashiers = await prisma.user.count({ where: { accountId: account.id, role: 'CASHIER' } })
+      const waiters = await prisma.user.count({ where: { accountId: account.id, role: 'WAITER' } })
+      expect(waiters).toBe(1)
       expect(owners).toBe(1)
       expect(cashiers).toBe(1)
     }
@@ -80,7 +82,7 @@ describe('seed data: tenant isolation', () => {
     const accounts = await prisma.account.findMany({ where: { slug: { in: [...SLUGS] } } })
     expect(accounts).toHaveLength(2)
     const accountIds = accounts.map((a) => a.id)
-    expect(await prisma.user.count({ where: { accountId: { in: accountIds } } })).toBe(4)
+    expect(await prisma.user.count({ where: { accountId: { in: accountIds } } })).toBe(6)
     expect(await prisma.menuItem.count({ where: { accountId: { in: accountIds } } })).toBe(12)
     expect(await prisma.event.count({ where: { accountId: { in: accountIds } } })).toBe(2)
   })

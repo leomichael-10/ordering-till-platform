@@ -2,6 +2,8 @@
 
 import { useState } from 'react'
 import { useParams, useRouter } from 'next/navigation'
+import { homePathFor } from '../../../lib/roles'
+import type { StaffRole } from '../../../lib/session'
 
 export default function StaffSignInPage() {
   const { slug } = useParams<{ slug: string }>()
@@ -29,16 +31,14 @@ export default function StaffSignInPage() {
     }
 
     const { role, mustChangePassword } = (await response.json()) as {
-      role: 'OWNER' | 'CASHIER'
+      role: StaffRole
       mustChangePassword: boolean
     }
 
     if (mustChangePassword) {
       router.push(`/${slug}/change-password`)
-    } else if (role === 'OWNER') {
-      router.push(`/${slug}/admin`)
     } else {
-      router.push(`/${slug}/till`)
+      router.push(homePathFor(slug, role))
     }
   }
 

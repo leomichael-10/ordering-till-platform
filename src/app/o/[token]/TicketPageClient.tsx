@@ -16,6 +16,7 @@ type TicketOrder = {
   giftCents: number
   discountCents: number
   totalCents: number
+  collectedAt?: string | null
 }
 
 const STATUS_COPY: Record<OrderStatus, string> = {
@@ -116,7 +117,7 @@ export function TicketPageClient({ token, initialOrder }: { token: string; initi
         <p className="mt-2 text-2xl font-bold text-black">{order.code}</p>
       </div>
 
-      <p className="mb-4 rounded bg-black/5 p-3 text-center font-medium dark:bg-white/10">{STATUS_COPY[order.status]}</p>
+      <p className="mb-4 rounded bg-black/5 p-3 text-center font-medium dark:bg-white/10">{order.collectedAt ? 'Collected — enjoy!' : STATUS_COPY[order.status]}</p>
 
       <ul className="mb-2 space-y-1">
         {order.lines.map((line, i) => (

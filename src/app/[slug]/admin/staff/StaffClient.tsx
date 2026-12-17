@@ -7,7 +7,7 @@ type StaffUser = {
   id: string
   username: string
   displayName: string
-  role: 'OWNER' | 'CASHIER'
+  role: 'OWNER' | 'CASHIER' | 'WAITER'
   active: boolean
   lastLoginAt: string | null
 }
@@ -18,7 +18,7 @@ export function StaffClient({ slug }: { slug: string }) {
   const [loading, setLoading] = useState(true)
   const [newUsername, setNewUsername] = useState('')
   const [newDisplayName, setNewDisplayName] = useState('')
-  const [newRole, setNewRole] = useState<'OWNER' | 'CASHIER'>('CASHIER')
+  const [newRole, setNewRole] = useState<'OWNER' | 'CASHIER' | 'WAITER'>('CASHIER')
   const [newPassword, setNewPassword] = useState('')
 
   async function load() {
@@ -134,11 +134,12 @@ export function StaffClient({ slug }: { slug: string }) {
         />
         <select
           value={newRole}
-          onChange={(e) => setNewRole(e.target.value as 'OWNER' | 'CASHIER')}
+          onChange={(e) => setNewRole(e.target.value as 'OWNER' | 'CASHIER' | 'WAITER')}
           className="rounded border border-black/20 bg-transparent px-2 py-1 dark:border-white/20"
         >
+          <option value="WAITER">Waiter</option>
           <option value="CASHIER">Cashier</option>
-          <option value="OWNER">Owner</option>
+          <option value="OWNER">Owner (setup)</option>
         </select>
         <input
           placeholder="Starting password"

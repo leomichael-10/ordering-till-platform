@@ -2,6 +2,8 @@
 
 import { useState } from 'react'
 import { useParams, useRouter } from 'next/navigation'
+import { homePathFor } from '../../../lib/roles'
+import type { StaffRole } from '../../../lib/session'
 
 export default function ChangePasswordPage() {
   const { slug } = useParams<{ slug: string }>()
@@ -29,8 +31,8 @@ export default function ChangePasswordPage() {
       return
     }
 
-    const { role } = (await response.json()) as { role: 'OWNER' | 'CASHIER' }
-    router.push(role === 'OWNER' ? `/${slug}/admin` : `/${slug}/till`)
+    const { role } = (await response.json()) as { role: StaffRole }
+    router.push(homePathFor(slug, role))
   }
 
   return (
