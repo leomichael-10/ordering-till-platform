@@ -26,6 +26,7 @@ export default async function TicketPage({ params }: { params: Promise<{ token: 
     giftCents: order.giftCents,
     discountCents: order.discountCents,
     totalCents: order.totalCents,
+    collectedAt: order.collectedAt?.toISOString() ?? null,
   }
 
   return <TicketPageClient token={token} initialOrder={initialOrder} />

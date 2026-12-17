@@ -2,10 +2,12 @@ import { SignJWT, jwtVerify } from 'jose'
 
 export const SESSION_COOKIE_NAME = 'session'
 
+export type StaffRole = 'OWNER' | 'CASHIER' | 'WAITER'
+
 export type SessionPayload = {
   userId: string
   accountId: string
-  role: 'OWNER' | 'CASHIER'
+  role: StaffRole
   mustChangePassword: boolean
 }
 
@@ -26,7 +28,7 @@ export async function verifySessionToken(token: string): Promise<SessionPayload 
     return {
       userId: payload.userId as string,
       accountId: payload.accountId as string,
-      role: payload.role as 'OWNER' | 'CASHIER',
+      role: payload.role as StaffRole,
       mustChangePassword: payload.mustChangePassword as boolean,
     }
   } catch {

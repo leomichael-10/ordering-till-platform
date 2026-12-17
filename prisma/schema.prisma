@@ -23,11 +23,17 @@ model Account {
   menuItems MenuItem[]
   events    Event[]
   orders    Order[]
+  admins    PlatformAdminAccount[]
 }
 
+// OWNER   — per-business setup login (menu, staff, events, settings) and the till.
+// CASHIER — the till: counter orders, QR hand-over, auto printing.
+// WAITER  — takes orders and cash at the tables on their phone.
+// The cross-business admin is not a Role: see PlatformAdmin below.
 enum Role {
   OWNER
   CASHIER
+  WAITER
 }
 
 model User {
@@ -46,6 +52,8 @@ model User {
   claimedOrders   Order[] @relation("claimedBy")
   paidOrders      Order[] @relation("paidBy")
   cancelledOrders Order[] @relation("cancelledBy")
+  createdOrders   Order[] @relation("createdBy")
+  collectedOrders Order[] @relation("collectedBy")
 
   @@unique([accountId, username])
   @@index([accountId, active])
@@ -116,10 +124,20 @@ model Order {
   claimedById    String?
   paidById       String?
   cancelledById  String?
+  // The staff member who rang the order up (a waiter at a table or a cashier at the counter).
+  // Null means the customer placed it themselves on /[slug]. Per-staff sales, and any future
+  // daily target, are counted on this column.
+  createdById    String?
+  collectedById  String?
   placedAt       DateTime    @default(now())
   claimedAt      DateTime?
   paidAt         DateTime?
   cancelledAt    DateTime?
+  // Set once, atomically, by the till device that printed the ticket, so two open tills
+  // never print the same order twice.
+  printedAt      DateTime?
+  // Set when the cashier scans the QR and hands the drinks over.
+  collectedAt    DateTime?
   updatedAt      DateTime    @updatedAt
 
   account     Account     @relation(fields: [accountId], references: [id], onDelete: Cascade)
@@ -127,11 +145,41 @@ model Order {
   claimedBy   User?       @relation("claimedBy", fields: [claimedById], references: [id], onDelete: SetNull)
   paidBy      User?       @relation("paidBy", fields: [paidById], references: [id], onDelete: SetNull)
   cancelledBy User?       @relation("cancelledBy", fields: [cancelledById], references: [id], onDelete: SetNull)
+  createdBy   User?       @relation("createdBy", fields: [createdById], references: [id], onDelete: SetNull)
+  collectedBy User?       @relation("collectedBy", fields: [collectedById], references: [id], onDelete: SetNull)
   lines       OrderLine[]
 
   @@unique([eventId, code])
   @@index([accountId, eventId, status, placedAt])
   @@index([accountId, updatedAt])
+  @@index([accountId, createdById, placedAt])
+  @@index([accountId, status, printedAt])
+}
+
+// One admin login that sees several businesses at once (Michael's own brands), separate from
+// the per-business staff logins. Signs in at /admin with its own cookie; it can only read the
+// businesses it is linked to through PlatformAdminAccount.
+model PlatformAdmin {
+  id           String   @id @default(cuid())
+  username     String   @unique
+  passwordHash String
+  displayName  String
+  active       Boolean  @default(true)
+  lastLoginAt  DateTime?
+  createdAt    DateTime @default(now())
+
+  accounts PlatformAdminAccount[]
+}
+
+model PlatformAdminAccount {
+  adminId   String
+  accountId String
+
+  admin   PlatformAdmin @relation(fields: [adminId], references: [id], onDelete: Cascade)
+  account Account       @relation(fields: [accountId], references: [id], onDelete: Cascade)
+
+  @@id([adminId, accountId])
+  @@index([accountId])
 }
 
 model RateLimitHit {

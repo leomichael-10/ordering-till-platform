@@ -12,6 +12,7 @@ type AccountFixture = {
   codePrefix: string
   owner: { username: string; displayName: string; password: string }
   cashier: { username: string; displayName: string; password: string }
+  waiter: { username: string; displayName: string; password: string }
   menuItems: MenuItemFixture[]
 }
 
@@ -22,6 +23,7 @@ const ACCOUNTS: AccountFixture[] = [
     codePrefix: 'CH',
     owner: { username: 'owner', displayName: 'Choco Owner', password: 'ChocoOwner123' },
     cashier: { username: 'omar', displayName: 'Omar', password: 'ChocoCashier123' },
+    waiter: { username: 'sara', displayName: 'Sara', password: 'ChocoWaiter123' },
     menuItems: [
       { name: 'Hot Chocolate', priceCents: 4500 },
       { name: 'Iced Mocha', priceCents: 5500 },
@@ -37,6 +39,7 @@ const ACCOUNTS: AccountFixture[] = [
     codePrefix: 'M9',
     owner: { username: 'owner', displayName: 'Morabba3-9 Owner', password: 'Morabba3Owner123' },
     cashier: { username: 'ahmed', displayName: 'Ahmed', password: 'Morabba3Cashier123' },
+    waiter: { username: 'mona', displayName: 'Mona', password: 'Morabba3Waiter123' },
     menuItems: [
       { name: 'Apricot Juice', priceCents: 3500 },
       { name: 'Rose Lemonade', priceCents: 3000 },
@@ -95,6 +98,26 @@ async function seedAccount(fixture: AccountFixture) {
     },
   })
 
+  const waiterPasswordHash = await argon2.hash(fixture.waiter.password)
+  await prisma.user.upsert({
+    where: { accountId_username: { accountId: account.id, username: fixture.waiter.username } },
+    update: {
+      displayName: fixture.waiter.displayName,
+      passwordHash: waiterPasswordHash,
+      role: 'WAITER',
+      active: true,
+      mustChangePassword: false,
+    },
+    create: {
+      accountId: account.id,
+      username: fixture.waiter.username,
+      displayName: fixture.waiter.displayName,
+      passwordHash: waiterPasswordHash,
+      role: 'WAITER',
+      mustChangePassword: false,
+    },
+  })
+
   await prisma.event.updateMany({
     where: { accountId: account.id, name: { not: 'First event' }, isCurrent: true },
     data: { isCurrent: false },
@@ -148,10 +171,27 @@ async function main() {
   if (process.env.NODE_ENV === 'production') {
     throw new Error('Refusing to run the seed script with NODE_ENV=production.')
   }
+  const accountIds: string[] = []
   for (const fixture of ACCOUNTS) {
     const account = await seedAccount(fixture)
+    accountIds.push(account.id)
     console.log(`seeded account: ${account.name} (${account.slug})`)
   }
+
+  // One admin who sees both seeded businesses at /admin.
+  const admin = await prisma.platformAdmin.upsert({
+    where: { username: 'admin' },
+    update: { displayName: 'Demo Admin', passwordHash: await argon2.hash('AdminDemo123'), active: true },
+    create: { username: 'admin', displayName: 'Demo Admin', passwordHash: await argon2.hash('AdminDemo123') },
+  })
+  for (const accountId of accountIds) {
+    await prisma.platformAdminAccount.upsert({
+      where: { adminId_accountId: { adminId: admin.id, accountId } },
+      update: {},
+      create: { adminId: admin.id, accountId },
+    })
+  }
+  console.log('seeded admin: admin (sees both businesses)')
 }
 
 main()

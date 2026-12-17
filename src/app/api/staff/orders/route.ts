@@ -1,0 +1,68 @@
+import { NextResponse } from 'next/server'
+import { prisma } from '../../../../lib/prisma'
+import { readSessionCookie, requireRole, ORDER_TAKING_ROLES } from '../../../../lib/auth'
+import { readJson, staffAuthErrorResponse } from '../../../../lib/apiErrors'
+import { isValidCart, placeOrder, resolveCartLines } from '../../../../lib/placeOrder'
+import { serializeStaffOrder, staffOrderInclude } from '../../../../lib/staffOrderView'
+
+/**
+ * A waiter (at a table) or a cashier (at the counter) rings up an order after taking the cash.
+ * The order is created PAID and stamped with who took it; the customer gets its QR, and the
+ * cashier's laptop prints it. Works even when customer self-ordering is closed.
+ */
+export async function POST(request: Request) {
+  const body = await readJson<{ slug?: unknown; idempotencyKey?: unknown; lines?: unknown; staffDiscount?: unknown }>(request)
+  if (!body) {
+    return NextResponse.json({ error: 'Malformed request body' }, { status: 400 })
+  }
+  if (typeof body.slug !== 'string') {
+    return NextResponse.json({ error: 'Not found' }, { status: 404 })
+  }
+
+  let staff
+  try {
+    staff = await requireRole(readSessionCookie(request), body.slug, ORDER_TAKING_ROLES)
+  } catch (error) {
+    return staffAuthErrorResponse(error)
+  }
+
+  const { idempotencyKey, lines } = body
+  if (
+    typeof idempotencyKey !== 'string' || idempotencyKey.length === 0 || idempotencyKey.length > 100 ||
+    !isValidCart(lines) ||
+    (body.staffDiscount !== undefined && typeof body.staffDiscount !== 'boolean')
+  ) {
+    return NextResponse.json({ error: 'Missing or invalid fields' }, { status: 400 })
+  }
+
+  const account = await prisma.account.findUniqueOrThrow({ where: { id: staff.accountId } })
+  const currentEvent = await prisma.event.findFirst({ where: { accountId: account.id, isCurrent: true } })
+  if (!currentEvent) {
+    return NextResponse.json({ error: 'There is no current event. Ask the owner to start one.' }, { status: 409 })
+  }
+
+  const resolved = await resolveCartLines(account.id, lines)
+  if (!resolved.ok) {
+    return NextResponse.json(
+      { error: 'Item no longer available', menuItemId: resolved.menuItemId, ...(resolved.name ? { name: resolved.name } : {}) },
+      { status: 409 }
+    )
+  }
+
+  const result = await placeOrder({
+    account,
+    eventId: currentEvent.id,
+    idempotencyKey,
+    lines: resolved.lines,
+    takenBy: { userId: staff.userId, staffDiscount: body.staffDiscount === true, discountPct: currentEvent.staffDiscountPct },
+  })
+  if (result.kind === 'not-found') {
+    return NextResponse.json({ error: 'Not found' }, { status: 404 })
+  }
+  if (result.kind === 'no-unique-code') {
+    return NextResponse.json({ error: 'Could not generate a unique order code' }, { status: 500 })
+  }
+
+  const order = await prisma.order.findUniqueOrThrow({ where: { id: result.order.id }, include: staffOrderInclude })
+  return NextResponse.json(serializeStaffOrder(order), { status: 201 })
+}
