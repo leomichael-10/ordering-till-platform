@@ -3,7 +3,7 @@ import { prisma } from '../../../../../lib/prisma'
 
 const orderInclude = {
   account: { select: { name: true, currency: true } },
-  lines: { select: { nameSnapshot: true, unitPriceCents: true, qty: true, isGift: true } },
+  lines: { select: { nameSnapshot: true, unitPriceCents: true, qty: true, isGift: true }, orderBy: { id: 'asc' } },
 } as const
 
 function serialize(order: {
@@ -14,6 +14,7 @@ function serialize(order: {
   giftCents: number
   discountCents: number
   totalCents: number
+  collectedAt: Date | null
   account: { name: string; currency: string }
   lines: { nameSnapshot: string; unitPriceCents: number; qty: number; isGift: boolean }[]
 }) {
@@ -28,6 +29,7 @@ function serialize(order: {
     giftCents: order.giftCents,
     discountCents: order.discountCents,
     totalCents: order.totalCents,
+    collectedAt: order.collectedAt,
   }
 }
 

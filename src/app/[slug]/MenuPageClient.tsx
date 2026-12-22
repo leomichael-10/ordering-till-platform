@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from 'react'
 import Link from 'next/link'
-import { addItem, cartItemCount, loadCart, saveCart, type CartLine } from '../../lib/cart'
+import { addItem, cartItemCount, loadCart, reconcileCart, saveCart, type CartLine } from '../../lib/cart'
 
 type MenuItem = {
   id: string
@@ -36,7 +36,14 @@ export function MenuPageClient({ slug }: { slug: string }) {
         if (!response.ok) throw new Error()
         return response.json()
       })
-      .then((data: MenuResponse) => setMenu(data))
+      .then((data: MenuResponse) => {
+        setMenu(data)
+        setCart((current) => {
+          const reconciled = reconcileCart(current, new Set(data.items.map((item) => item.id)))
+          if (reconciled.length !== current.length) saveCart(slug, reconciled)
+          return reconciled
+        })
+      })
       .catch(() => setError('Could not load the menu.'))
       .finally(() => setLoading(false))
   }, [slug])

@@ -59,6 +59,20 @@ describe('GET /api/orders/[token]', () => {
     }
   })
 
+  it('returns multiple lines in a stable, deterministic order (insertion order), not database-arbitrary order', async () => {
+    const { order } = await createTestOrder('choco')
+    const second = await prisma.orderLine.create({
+      data: { orderId: order.id, nameSnapshot: 'Second Drink', unitPriceCents: 500, qty: 1 },
+    })
+    try {
+      const body = await (await getRequest(order.token)).json()
+      expect(body.lines.map((l: { nameSnapshot: string }) => l.nameSnapshot)).toEqual(['Test Drink', 'Second Drink'])
+    } finally {
+      await prisma.orderLine.delete({ where: { id: second.id } })
+      await cleanup(order.id)
+    }
+  })
+
   it('returns a non-PLACED status verbatim', async () => {
     const { order } = await createTestOrder('choco', { status: 'CANCELLED' })
     try {

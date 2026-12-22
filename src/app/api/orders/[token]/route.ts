@@ -8,7 +8,7 @@ export async function GET(_request: Request, { params }: { params: Promise<{ tok
     where: { token },
     include: {
       account: { select: { name: true, currency: true } },
-      lines: { select: { nameSnapshot: true, unitPriceCents: true, qty: true, isGift: true } },
+      lines: { select: { nameSnapshot: true, unitPriceCents: true, qty: true, isGift: true }, orderBy: { id: 'asc' } },
     },
   })
 

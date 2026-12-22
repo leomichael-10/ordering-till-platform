@@ -8,7 +8,7 @@ export default async function TicketPage({ params }: { params: Promise<{ token: 
     where: { token },
     include: {
       account: { select: { name: true, currency: true } },
-      lines: { select: { nameSnapshot: true, unitPriceCents: true, qty: true, isGift: true } },
+      lines: { select: { nameSnapshot: true, unitPriceCents: true, qty: true, isGift: true }, orderBy: { id: 'asc' } },
     },
   })
   if (!order) {

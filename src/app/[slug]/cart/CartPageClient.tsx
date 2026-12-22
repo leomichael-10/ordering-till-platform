@@ -3,7 +3,7 @@
 import { useEffect, useState } from 'react'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
-import { loadCart, saveCart, setQty, type CartLine } from '../../../lib/cart'
+import { loadCart, reconcileCart, saveCart, setQty, type CartLine } from '../../../lib/cart'
 
 type MenuItem = {
   id: string
@@ -24,15 +24,25 @@ export function CartPageClient({ slug }: { slug: string }) {
   const [idempotencyKey] = useState(() => crypto.randomUUID())
   const [submitting, setSubmitting] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const [menuLoadError, setMenuLoadError] = useState(false)
 
   useEffect(() => {
     setCart(loadCart(slug))
     fetch(`/api/b/${slug}/menu`)
-      .then((response) => response.json())
+      .then((response) => {
+        if (!response.ok) throw new Error()
+        return response.json()
+      })
       .then((data: { currency: string; items: MenuItem[] }) => {
         setItems(data.items)
         setCurrency(data.currency)
+        setCart((current) => {
+          const reconciled = reconcileCart(current, new Set(data.items.map((item) => item.id)))
+          if (reconciled.length !== current.length) saveCart(slug, reconciled)
+          return reconciled
+        })
       })
+      .catch(() => setMenuLoadError(true))
       .finally(() => setLoading(false))
   }, [slug])
 
@@ -81,6 +91,10 @@ export function CartPageClient({ slug }: { slug: string }) {
 
   if (loading) {
     return <p className="p-6 text-sm text-black/60 dark:text-white/60">Loading…</p>
+  }
+
+  if (menuLoadError) {
+    return <p className="p-6 text-sm text-red-700 dark:text-red-400">Could not load your cart. Please try again.</p>
   }
 
   if (cart.length === 0) {

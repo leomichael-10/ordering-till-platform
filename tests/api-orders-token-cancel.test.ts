@@ -45,6 +45,17 @@ describe('POST /api/orders/[token]/cancel', () => {
     }
   })
 
+  it('includes collectedAt in the response, matching the shape the ticket page polls for', async () => {
+    const { order } = await createTestOrder('choco')
+    try {
+      const response = await cancelRequest(order.token)
+      const body = await response.json()
+      expect(body).toHaveProperty('collectedAt')
+    } finally {
+      await cleanup(order.id)
+    }
+  })
+
   it('returns 404 for an unknown token', async () => {
     const response = await cancelRequest(crypto.randomUUID())
     expect(response.status).toBe(404)
