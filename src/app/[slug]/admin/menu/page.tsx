@@ -1,6 +1,6 @@
 import { cookies } from 'next/headers'
 import { notFound, redirect } from 'next/navigation'
-import { requireOwner, TenantMismatchError } from '../../../../lib/auth'
+import { MustChangePasswordError, requireOwner, TenantMismatchError } from '../../../../lib/auth'
 import { SESSION_COOKIE_NAME } from '../../../../lib/session'
 import { AdminShell } from '../AdminShell'
 import { MenuClient } from './MenuClient'
@@ -15,6 +15,9 @@ export default async function AdminMenuPage({ params }: { params: Promise<{ slug
   } catch (error) {
     if (error instanceof TenantMismatchError) {
       notFound()
+    }
+    if (error instanceof MustChangePasswordError) {
+      redirect(`/${slug}/change-password`)
     }
     redirect(`/${slug}/staff`)
   }

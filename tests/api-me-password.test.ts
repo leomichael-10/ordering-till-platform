@@ -30,13 +30,13 @@ describe('POST /api/me/password', () => {
     const cookie = await createSessionToken({ userId: omar.id, accountId: choco.id, role: 'CASHIER', mustChangePassword: true })
 
     try {
-      const response = await passwordRequest(cookie, 'choco', { currentPassword: 'ChocoCashier123', newPassword: 'NewPassword123' })
+      const response = await passwordRequest(cookie, 'choco', { currentPassword: process.env.SEED_CHOCO_CASHIER_PASSWORD, newPassword: 'NewPassword123' })
       expect(response.status).toBe(200)
       const updated = await prisma.user.findUniqueOrThrow({ where: { id: omar.id } })
       expect(updated.mustChangePassword).toBe(false)
       expect(await argon2.verify(updated.passwordHash, 'NewPassword123')).toBe(true)
     } finally {
-      const resetHash = await argon2.hash('ChocoCashier123')
+      const resetHash = await argon2.hash(process.env.SEED_CHOCO_CASHIER_PASSWORD!)
       await prisma.user.update({ where: { id: omar.id }, data: { passwordHash: resetHash, mustChangePassword: true } })
     }
   })
@@ -52,7 +52,7 @@ describe('POST /api/me/password', () => {
     })
 
     const response = await passwordRequest(cookie, 'morabba3-9', {
-      currentPassword: 'Morabba3Cashier123',
+      currentPassword: process.env.SEED_MORABBA3_CASHIER_PASSWORD,
       newPassword: 'ShouldNeverApply123',
     })
     expect(response.status).toBe(404)

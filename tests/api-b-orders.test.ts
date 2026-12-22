@@ -2,10 +2,12 @@ import { describe, it, expect } from 'vitest'
 import { POST } from '../src/app/api/b/[slug]/orders/route'
 import { prisma } from '../src/lib/prisma'
 
-function orderRequest(slug: string, body: unknown, ip: string = crypto.randomUUID()) {
+function orderRequest(slug: string, body: unknown, ip: string = crypto.randomUUID(), browserId?: string) {
   return POST(
     new Request(`http://localhost/api/b/${slug}/orders`, {
-      method: 'POST', body: JSON.stringify(body), headers: { 'x-forwarded-for': ip },
+      method: 'POST',
+      body: JSON.stringify(body),
+      headers: { 'x-forwarded-for': ip, ...(browserId ? { cookie: `rl_id=${browserId}` } : {}) },
     }),
     { params: Promise.resolve({ slug }) }
   )
@@ -196,22 +198,50 @@ describe('POST /api/b/[slug]/orders', () => {
     }
   })
 
-  it('returns 429 after 10 order attempts from the same IP within a minute', async () => {
+  it('returns 429 after 10 order attempts from the same browser within a minute', async () => {
     const choco = await prisma.account.findUniqueOrThrow({ where: { slug: 'choco' } })
     const item = await prisma.menuItem.findFirstOrThrow({ where: { accountId: choco.id, available: true, archived: false } })
     const ip = crypto.randomUUID()
+    const browserId = crypto.randomUUID()
     const createdTokens: string[] = []
     try {
       for (let i = 0; i < 10; i++) {
-        const response = await orderRequest('choco', { idempotencyKey: crypto.randomUUID(), lines: [{ menuItemId: item.id, qty: 1 }] }, ip)
+        const response = await orderRequest('choco', { idempotencyKey: crypto.randomUUID(), lines: [{ menuItemId: item.id, qty: 1 }] }, ip, browserId)
         createdTokens.push((await response.json()).token)
       }
-      const eleventh = await orderRequest('choco', { idempotencyKey: crypto.randomUUID(), lines: [{ menuItemId: item.id, qty: 1 }] }, ip)
+      const eleventh = await orderRequest('choco', { idempotencyKey: crypto.randomUUID(), lines: [{ menuItemId: item.id, qty: 1 }] }, ip, browserId)
       expect(eleventh.status).toBe(429)
     } finally {
       const orders = await prisma.order.findMany({ where: { token: { in: createdTokens } } })
       await prisma.orderLine.deleteMany({ where: { orderId: { in: orders.map((o) => o.id) } } })
       await prisma.order.deleteMany({ where: { token: { in: createdTokens } } })
+    }
+  })
+
+  it('still allows an order with no browser cookie yet, and sets one for next time', async () => {
+    const response = await orderRequest('choco', { idempotencyKey: crypto.randomUUID(), lines: [{ menuItemId: (await prisma.menuItem.findFirstOrThrow({ where: { account: { slug: 'choco' }, available: true, archived: false } })).id, qty: 1 }] })
+    expect(response.status).toBe(201)
+    const setCookie = response.headers.get('set-cookie') ?? ''
+    expect(setCookie).toContain('rl_id=')
+    expect(setCookie).toContain('HttpOnly')
+    const { token } = await response.json()
+    const order = await prisma.order.findUniqueOrThrow({ where: { token } })
+    await prisma.orderLine.deleteMany({ where: { orderId: order.id } })
+    await prisma.order.delete({ where: { id: order.id } })
+  })
+
+  it('returns 429 once the per-IP ceiling of 200 order attempts in a minute is reached, ahead of the per-browser limit', async () => {
+    const ip = crypto.randomUUID()
+    const key = `orders-ip:${ip}`
+    try {
+      // Reaching 200 real attempts would take this test well past any sane timeout against a
+      // real database, so the ceiling's own 200 hits are seeded directly; the behaviour under
+      // test is what the 201st request does, not how the first 200 got recorded.
+      await prisma.rateLimitHit.createMany({ data: Array.from({ length: 200 }, () => ({ key })) })
+      const response = await orderRequest('choco', { idempotencyKey: crypto.randomUUID() }, ip)
+      expect(response.status).toBe(429)
+    } finally {
+      await prisma.rateLimitHit.deleteMany({ where: { key } })
     }
   })
 })

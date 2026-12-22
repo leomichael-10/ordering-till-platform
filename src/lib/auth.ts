@@ -14,6 +14,7 @@ export function readSessionCookie(request: Request): string | undefined {
 export class UnauthenticatedError extends Error {}
 export class TenantMismatchError extends Error {}
 export class ForbiddenRoleError extends Error {}
+export class MustChangePasswordError extends Error {}
 
 export const userPublicSelect = {
   id: true,
@@ -29,7 +30,8 @@ export const userPublicSelect = {
 
 export async function requireStaff(
   cookieValue: string | undefined,
-  slug: string
+  slug: string,
+  options?: { allowMustChangePassword?: boolean }
 ): Promise<{ userId: string; accountId: string; role: StaffRole; displayName: string }> {
   if (!cookieValue) {
     throw new UnauthenticatedError('No session cookie')
@@ -48,6 +50,12 @@ export async function requireStaff(
   const user = await prisma.user.findUnique({ where: { id: payload.userId } })
   if (!user || !user.active) {
     throw new UnauthenticatedError('User is no longer active')
+  }
+
+  // mustChangePassword is read live from the database, same as active: a session issued
+  // before an owner forced a reset must not keep working until the token expires.
+  if (user.mustChangePassword && !options?.allowMustChangePassword) {
+    throw new MustChangePasswordError('Password must be changed before continuing')
   }
 
   return { userId: user.id, accountId: account.id, role: user.role, displayName: user.displayName }

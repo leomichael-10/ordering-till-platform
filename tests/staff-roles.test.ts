@@ -19,16 +19,28 @@ import { cairoDayRange } from '../src/lib/cairoDay'
 import { businessStats } from '../src/lib/staffStats'
 
 const createdOrderIds: string[] = []
+const resetMustChangePassword: { accountId: string; username: string }[] = []
 
 afterAll(async () => {
   await prisma.orderLine.deleteMany({ where: { orderId: { in: createdOrderIds } } })
   await prisma.order.deleteMany({ where: { id: { in: createdOrderIds } } })
   await prisma.platformAdmin.deleteMany({ where: { username: { startsWith: 'test-admin-' } } })
+  for (const { accountId, username } of resetMustChangePassword) {
+    await prisma.user.update({ where: { accountId_username: { accountId, username } }, data: { mustChangePassword: true } })
+  }
 })
 
+// Seeded cashiers start with mustChangePassword: true (the demo onboarding flow). These
+// tests use them as ordinary signed-in cashiers who have already been through that flow,
+// same as a real cashier would be after their first sign-in — so the database is brought
+// in line with that, and put back by the afterAll above.
 async function cookieFor(slug: string, username: string) {
   const account = await prisma.account.findUniqueOrThrow({ where: { slug } })
   const user = await prisma.user.findUniqueOrThrow({ where: { accountId_username: { accountId: account.id, username } } })
+  if (user.mustChangePassword) {
+    await prisma.user.update({ where: { id: user.id }, data: { mustChangePassword: false } })
+    resetMustChangePassword.push({ accountId: account.id, username })
+  }
   return createSessionToken({ userId: user.id, accountId: account.id, role: user.role, mustChangePassword: false })
 }
 
@@ -112,6 +124,15 @@ describe('waiter orders', () => {
 describe('the till', () => {
   it('does not let a waiter use the till', async () => {
     const response = await tillLookup(jsonRequest('/api/till/lookup?slug=choco&q=CH-0000', await cookieFor('choco', 'sara')))
+    expect(response.status).toBe(403)
+  })
+
+  it('does not let a cashier who must change their password use the till, even with a token that claims otherwise', async () => {
+    const choco = await prisma.account.findUniqueOrThrow({ where: { slug: 'choco' } })
+    const omar = await prisma.user.findUniqueOrThrow({ where: { accountId_username: { accountId: choco.id, username: 'omar' } } })
+    await prisma.user.update({ where: { id: omar.id }, data: { mustChangePassword: true } })
+    const staleCookie = await createSessionToken({ userId: omar.id, accountId: choco.id, role: 'CASHIER', mustChangePassword: false })
+    const response = await tillLookup(jsonRequest('/api/till/lookup?slug=choco&q=CH-0000', staleCookie))
     expect(response.status).toBe(403)
   })
 
@@ -234,7 +255,7 @@ describe('middleware sends each role to its own screen', () => {
 
 describe('the cross-business admin', () => {
   it('signs in with its own login and sees every linked business', async () => {
-    const response = await adminSignIn(jsonRequest('/api/platform-admin/session', undefined, { username: 'admin', password: 'AdminDemo123' }))
+    const response = await adminSignIn(jsonRequest('/api/platform-admin/session', undefined, { username: 'admin', password: process.env.SEED_PLATFORM_ADMIN_PASSWORD }))
     expect(response.status).toBe(200)
     const cookie = /admin_session=([^;]+)/.exec(response.headers.get('set-cookie') ?? '')![1]
     const overview = await (await adminOverview(jsonRequest('/api/platform-admin/overview', cookie, undefined, 'admin_session'))).json()

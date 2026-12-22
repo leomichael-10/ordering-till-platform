@@ -1,6 +1,14 @@
 import argon2 from 'argon2'
 import { prisma } from '../src/lib/prisma'
 
+function requireEnv(name: string): string {
+  const value = process.env[name]
+  if (!value) {
+    throw new Error(`Missing required environment variable ${name}. See .env.example.`)
+  }
+  return value
+}
+
 type MenuItemFixture = { name: string; priceCents: number }
 
 type AccountFixture = {
@@ -21,9 +29,9 @@ const ACCOUNTS: AccountFixture[] = [
     name: 'Choco',
     slug: 'choco',
     codePrefix: 'CH',
-    owner: { username: 'owner', displayName: 'Choco Owner', password: 'ChocoOwner123' },
-    cashier: { username: 'omar', displayName: 'Omar', password: 'ChocoCashier123' },
-    waiter: { username: 'sara', displayName: 'Sara', password: 'ChocoWaiter123' },
+    owner: { username: 'owner', displayName: 'Choco Owner', password: requireEnv('SEED_CHOCO_OWNER_PASSWORD') },
+    cashier: { username: 'omar', displayName: 'Omar', password: requireEnv('SEED_CHOCO_CASHIER_PASSWORD') },
+    waiter: { username: 'sara', displayName: 'Sara', password: requireEnv('SEED_CHOCO_WAITER_PASSWORD') },
     menuItems: [
       { name: 'Hot Chocolate', priceCents: 4500 },
       { name: 'Iced Mocha', priceCents: 5500 },
@@ -37,9 +45,9 @@ const ACCOUNTS: AccountFixture[] = [
     name: 'Morabba3-9',
     slug: 'morabba3-9',
     codePrefix: 'M9',
-    owner: { username: 'owner', displayName: 'Morabba3-9 Owner', password: 'Morabba3Owner123' },
-    cashier: { username: 'ahmed', displayName: 'Ahmed', password: 'Morabba3Cashier123' },
-    waiter: { username: 'mona', displayName: 'Mona', password: 'Morabba3Waiter123' },
+    owner: { username: 'owner', displayName: 'Morabba3-9 Owner', password: requireEnv('SEED_MORABBA3_OWNER_PASSWORD') },
+    cashier: { username: 'ahmed', displayName: 'Ahmed', password: requireEnv('SEED_MORABBA3_CASHIER_PASSWORD') },
+    waiter: { username: 'mona', displayName: 'Mona', password: requireEnv('SEED_MORABBA3_WAITER_PASSWORD') },
     menuItems: [
       { name: 'Apricot Juice', priceCents: 3500 },
       { name: 'Rose Lemonade', priceCents: 3000 },
@@ -171,6 +179,9 @@ async function main() {
   if (process.env.NODE_ENV === 'production') {
     throw new Error('Refusing to run the seed script with NODE_ENV=production.')
   }
+  if (process.env.ALLOW_SEED !== '1') {
+    throw new Error('Refusing to run the seed script: set ALLOW_SEED=1 to confirm this is not the production database.')
+  }
   const accountIds: string[] = []
   for (const fixture of ACCOUNTS) {
     const account = await seedAccount(fixture)
@@ -179,10 +190,11 @@ async function main() {
   }
 
   // One admin who sees both seeded businesses at /admin.
+  const adminPasswordHash = await argon2.hash(requireEnv('SEED_PLATFORM_ADMIN_PASSWORD'))
   const admin = await prisma.platformAdmin.upsert({
     where: { username: 'admin' },
-    update: { displayName: 'Demo Admin', passwordHash: await argon2.hash('AdminDemo123'), active: true },
-    create: { username: 'admin', displayName: 'Demo Admin', passwordHash: await argon2.hash('AdminDemo123') },
+    update: { displayName: 'Demo Admin', passwordHash: adminPasswordHash, active: true },
+    create: { username: 'admin', displayName: 'Demo Admin', passwordHash: adminPasswordHash },
   })
   for (const accountId of accountIds) {
     await prisma.platformAdminAccount.upsert({

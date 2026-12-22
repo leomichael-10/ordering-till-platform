@@ -1,27 +1,8 @@
 import { NextResponse } from 'next/server'
 import argon2 from 'argon2'
 import { prisma } from '../../../../../lib/prisma'
-import {
-  requireOwner,
-  readSessionCookie,
-  UnauthenticatedError,
-  TenantMismatchError,
-  ForbiddenRoleError,
-  userPublicSelect,
-} from '../../../../../lib/auth'
-
-function errorResponse(error: unknown) {
-  if (error instanceof UnauthenticatedError) {
-    return NextResponse.json({ error: 'Not signed in' }, { status: 401 })
-  }
-  if (error instanceof ForbiddenRoleError) {
-    return NextResponse.json({ error: 'Owner role required' }, { status: 403 })
-  }
-  if (error instanceof TenantMismatchError) {
-    return NextResponse.json({ error: 'Not found' }, { status: 404 })
-  }
-  throw error
-}
+import { requireOwner, readSessionCookie, userPublicSelect } from '../../../../../lib/auth'
+import { staffAuthErrorResponse as errorResponse } from '../../../../../lib/apiErrors'
 
 export async function PATCH(request: Request, { params }: { params: Promise<{ id: string }> }) {
   const { id } = await params

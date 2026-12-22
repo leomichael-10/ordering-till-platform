@@ -38,7 +38,7 @@ export async function POST(request: Request) {
 
   let staff
   try {
-    staff = await requireStaff(cookieValue, slug)
+    staff = await requireStaff(cookieValue, slug, { allowMustChangePassword: true })
   } catch (error) {
     if (error instanceof UnauthenticatedError) {
       return NextResponse.json({ error: 'Not signed in' }, { status: 401 })

@@ -1,7 +1,9 @@
 import { NextResponse } from 'next/server'
 import { prisma } from '../../../../../lib/prisma'
-import { checkRateLimit, getClientIp } from '../../../../../lib/rateLimit'
+import { checkRateLimit, getClientIp, readCookie, RATE_LIMIT_BROWSER_COOKIE_NAME } from '../../../../../lib/rateLimit'
 import { isValidCart, placeOrder, resolveCartLines } from '../../../../../lib/placeOrder'
+
+const THIRTY_DAYS_SECONDS = 30 * 24 * 60 * 60
 
 type OrderRequestBody = {
   idempotencyKey?: unknown
@@ -9,9 +11,19 @@ type OrderRequestBody = {
 }
 
 export async function POST(request: Request, { params }: { params: Promise<{ slug: string }> }) {
-  const rateLimit = await checkRateLimit(`orders:${getClientIp(request)}`, 10, 60_000)
-  if (!rateLimit.allowed) {
+  // A per-browser limit catches one phone placing many orders; the broader per-IP ceiling
+  // still applies when there is no browser cookie yet (a brand new visitor is still allowed).
+  const ipRateLimit = await checkRateLimit(`orders-ip:${getClientIp(request)}`, 200, 60_000)
+  if (!ipRateLimit.allowed) {
     return NextResponse.json({ error: 'Too many requests' }, { status: 429 })
+  }
+
+  const browserId = readCookie(request, RATE_LIMIT_BROWSER_COOKIE_NAME)
+  if (browserId) {
+    const browserRateLimit = await checkRateLimit(`orders:${browserId}`, 10, 60_000)
+    if (!browserRateLimit.allowed) {
+      return NextResponse.json({ error: 'Too many requests' }, { status: 429 })
+    }
   }
 
   const { slug } = await params
@@ -68,5 +80,15 @@ export async function POST(request: Request, { params }: { params: Promise<{ slu
     return NextResponse.json({ error: 'Could not generate a unique order code' }, { status: 500 })
   }
   const { order } = result
-  return NextResponse.json({ token: order.token, code: order.code, totalCents: order.totalCents }, { status: 201 })
+  const response = NextResponse.json({ token: order.token, code: order.code, totalCents: order.totalCents }, { status: 201 })
+  if (!browserId) {
+    response.cookies.set(RATE_LIMIT_BROWSER_COOKIE_NAME, crypto.randomUUID(), {
+      httpOnly: true,
+      secure: process.env.NODE_ENV === 'production',
+      sameSite: 'lax',
+      path: '/',
+      maxAge: THIRTY_DAYS_SECONDS,
+    })
+  }
+  return response
 }

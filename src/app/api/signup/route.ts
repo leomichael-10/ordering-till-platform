@@ -19,7 +19,7 @@ type SignupBody = {
 }
 
 export async function POST(request: Request) {
-  const rateLimit = await checkRateLimit(`signup:${getClientIp(request)}`, 3, 60 * 60 * 1000)
+  const rateLimit = await checkRateLimit(`signup:${getClientIp(request)}`, 10, 60 * 60 * 1000)
   if (!rateLimit.allowed) {
     return NextResponse.json({ error: 'Too many requests' }, { status: 429 })
   }

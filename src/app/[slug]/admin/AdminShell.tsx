@@ -2,6 +2,7 @@
 
 import Link from 'next/link'
 import { createContext, useContext, useState } from 'react'
+import { SignOutButton } from '../../../components/staff/SignOutButton'
 
 const TABS = [
   { href: 'menu', label: 'Menu' },
@@ -46,6 +47,7 @@ export function AdminShell({
             ))}
           </nav>
         </div>
+        <SignOutButton slug={slug} className="text-sm text-black/60 underline dark:text-white/60" />
       </header>
       {error ? (
         <p className="mb-4 rounded bg-red-100 px-3 py-2 text-sm text-red-800 dark:bg-red-950 dark:text-red-200">{error}</p>

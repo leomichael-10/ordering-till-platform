@@ -1,9 +1,17 @@
-import { describe, it, expect } from 'vitest'
+import { describe, it, expect, afterAll } from 'vitest'
 import { GET, POST } from '../src/app/api/admin/staff/route'
 import { PATCH } from '../src/app/api/admin/staff/[id]/route'
 import { createSessionToken } from '../src/lib/session'
 import { prisma } from '../src/lib/prisma'
 import argon2 from 'argon2'
+
+const resetMustChangePassword: string[] = []
+
+afterAll(async () => {
+  for (const userId of resetMustChangePassword) {
+    await prisma.user.update({ where: { id: userId }, data: { mustChangePassword: true } })
+  }
+})
 
 async function ownerCookie(slug: string) {
   const account = await prisma.account.findUniqueOrThrow({ where: { slug } })
@@ -17,9 +25,17 @@ async function ownerCookie(slug: string) {
   return { account, owner, cookie }
 }
 
+// The seeded cashier starts with mustChangePassword: true (the demo onboarding flow).
+// These tests are about role rejection, not that gate, so the database is brought in
+// line with the token below (which simulates an already-signed-in cashier) and restored
+// by the afterAll above.
 async function cashierCookie(slug: string) {
   const account = await prisma.account.findUniqueOrThrow({ where: { slug } })
   const cashier = await prisma.user.findFirstOrThrow({ where: { accountId: account.id, role: 'CASHIER' } })
+  if (cashier.mustChangePassword) {
+    await prisma.user.update({ where: { id: cashier.id }, data: { mustChangePassword: false } })
+    resetMustChangePassword.push(cashier.id)
+  }
   const cookie = await createSessionToken({
     userId: cashier.id,
     accountId: account.id,

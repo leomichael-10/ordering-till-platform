@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useState } from 'react'
 import { OrderPad } from '../../../components/staff/OrderPad'
+import { SignOutButton } from '../../../components/staff/SignOutButton'
 import { TicketQr } from '../../../components/staff/TicketQr'
 import { formatPrice, type StaffOrder } from '../../../components/staff/format'
 
@@ -40,14 +41,17 @@ export function WaiterClient({
 
   return (
     <div className="mx-auto min-h-screen max-w-md bg-neutral-950 p-4 text-neutral-100">
-      <header className="mb-4 border-b border-white/10 pb-3">
-        <p className="text-sm text-white/60">{businessName}</p>
-        <h1 className="text-lg font-semibold">{displayName}</h1>
-        {progress && (
-          <p className="mt-1 text-sm text-white/70">
-            Today: {progress.ordersTaken} {progress.ordersTaken === 1 ? 'order' : 'orders'} · {formatPrice(progress.salesCents, currency)}
-          </p>
-        )}
+      <header className="mb-4 flex items-start justify-between gap-3 border-b border-white/10 pb-3">
+        <div>
+          <p className="text-sm text-white/60">{businessName}</p>
+          <h1 className="text-lg font-semibold">{displayName}</h1>
+          {progress && (
+            <p className="mt-1 text-sm text-white/70">
+              Today: {progress.ordersTaken} {progress.ordersTaken === 1 ? 'order' : 'orders'} · {formatPrice(progress.salesCents, currency)}
+            </p>
+          )}
+        </div>
+        <SignOutButton slug={slug} className="rounded px-3 py-2 text-sm text-white/60 underline" />
       </header>
 
       {placed ? (

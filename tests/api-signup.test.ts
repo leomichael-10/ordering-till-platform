@@ -103,7 +103,7 @@ describe('POST /api/signup', () => {
 })
 
 describe('rate limiting', () => {
-  it('returns 429 after 3 signup attempts from the same IP within an hour', async () => {
+  it('returns 429 after 10 signup attempts from the same IP within an hour', async () => {
     const ip = crypto.randomUUID()
     const slugs: string[] = []
     const attempt = () => {
@@ -112,11 +112,11 @@ describe('rate limiting', () => {
       return signupRequest({ businessName: 'X', slug, username: 'owner', password: 'StartingPass123', inviteCode: validInviteCode }, ip)
     }
     try {
-      await attempt()
-      await attempt()
-      await attempt()
-      const fourth = await attempt()
-      expect(fourth.status).toBe(429)
+      for (let i = 0; i < 10; i++) {
+        await attempt()
+      }
+      const eleventh = await attempt()
+      expect(eleventh.status).toBe(429)
     } finally {
       await prisma.account.deleteMany({ where: { slug: { in: slugs } } })
     }

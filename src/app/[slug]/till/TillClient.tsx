@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { OrderPad } from '../../../components/staff/OrderPad'
 import { PrintTicket } from '../../../components/staff/PrintTicket'
 import { QrScanner } from '../../../components/staff/QrScanner'
+import { SignOutButton } from '../../../components/staff/SignOutButton'
 import { formatCairoTime, formatPrice, takenByLabel, type StaffOrder } from '../../../components/staff/format'
 
 const PRINT_POLL_MS = 3000
@@ -204,13 +205,16 @@ export function TillClient({
           <h1 className="text-lg font-semibold">{businessName} · Till</h1>
           <p className="text-sm text-white/60">Signed in as {displayName}</p>
         </div>
-        <button
-          type="button"
-          onClick={togglePrinter}
-          className={`rounded px-3 py-2 text-sm font-semibold ${printerOn ? 'bg-emerald-600 text-white' : 'bg-white/10'}`}
-        >
-          {printerOn ? 'Printing on this laptop: on' : 'Printing on this laptop: off'}
-        </button>
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={togglePrinter}
+            className={`rounded px-3 py-2 text-sm font-semibold ${printerOn ? 'bg-emerald-600 text-white' : 'bg-white/10'}`}
+          >
+            {printerOn ? 'Printing on this laptop: on' : 'Printing on this laptop: off'}
+          </button>
+          <SignOutButton slug={slug} className="rounded px-3 py-2 text-sm text-white/60 underline" />
+        </div>
       </header>
       {offline && <p className="mb-3 rounded bg-amber-500/20 p-2 text-sm text-amber-200">Offline. Reconnecting…</p>}
 

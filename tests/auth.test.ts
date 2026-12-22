@@ -1,7 +1,15 @@
 import { describe, it, expect } from 'vitest'
 import { prisma } from '../src/lib/prisma'
 import { createSessionToken } from '../src/lib/session'
-import { requireStaff, requireOwner, UnauthenticatedError, TenantMismatchError, ForbiddenRoleError } from '../src/lib/auth'
+import {
+  requireStaff,
+  requireOwner,
+  UnauthenticatedError,
+  TenantMismatchError,
+  ForbiddenRoleError,
+  MustChangePasswordError,
+} from '../src/lib/auth'
+import { staffAuthErrorResponse } from '../src/lib/apiErrors'
 
 async function cookieFor(slug: string, username: string) {
   const account = await prisma.account.findUniqueOrThrow({ where: { slug } })
@@ -12,7 +20,9 @@ async function cookieFor(slug: string, username: string) {
 describe('requireStaff', () => {
   it('resolves for a cashier signed in to their own account', async () => {
     const cookie = await cookieFor('choco', 'omar')
-    const result = await requireStaff(cookie, 'choco')
+    // omar is the seeded cashier who must change their password; bypass that here since
+    // this test is only about role resolution. The gate itself is tested below.
+    const result = await requireStaff(cookie, 'choco', { allowMustChangePassword: true })
     expect(result.role).toBe('CASHIER')
   })
 
@@ -41,6 +51,26 @@ describe('requireStaff', () => {
       await prisma.user.update({ where: { id: omar.id }, data: { active: true } })
     }
   })
+
+  it('rejects with MustChangePasswordError when the database row requires a password change, even if the token claims otherwise', async () => {
+    // omar is seeded with mustChangePassword: true. The token below claims false (as a
+    // session minted before a forced reset would), proving the database, not the token,
+    // is authoritative here -- the same rule requireStaff already applies to `active`.
+    const cookie = await cookieFor('choco', 'omar')
+    await expect(requireStaff(cookie, 'choco')).rejects.toThrow(MustChangePasswordError)
+  })
+
+  it('resolves despite mustChangePassword when allowMustChangePassword is passed', async () => {
+    const cookie = await cookieFor('choco', 'omar')
+    const result = await requireStaff(cookie, 'choco', { allowMustChangePassword: true })
+    expect(result.role).toBe('CASHIER')
+  })
+
+  it('does not gate on mustChangePassword for a user who does not need one', async () => {
+    const cookie = await cookieFor('choco', 'owner')
+    const result = await requireStaff(cookie, 'choco')
+    expect(result.role).toBe('OWNER')
+  })
 })
 
 describe('requireOwner', () => {
@@ -50,8 +80,22 @@ describe('requireOwner', () => {
     expect(result.role).toBe('OWNER')
   })
 
-  it('rejects a cashier with ForbiddenRoleError', async () => {
-    const cookie = await cookieFor('choco', 'omar')
+  it('rejects a non-owner with ForbiddenRoleError', async () => {
+    // sara (a waiter) does not need a password change, so this isolates the role check
+    // from the mustChangePassword gate, which is covered separately above.
+    const cookie = await cookieFor('choco', 'sara')
     await expect(requireOwner(cookie, 'choco')).rejects.toThrow(ForbiddenRoleError)
+  })
+
+  it('rejects a cashier who must change their password with MustChangePasswordError before the role check', async () => {
+    const cookie = await cookieFor('choco', 'omar')
+    await expect(requireOwner(cookie, 'choco')).rejects.toThrow(MustChangePasswordError)
+  })
+})
+
+describe('staffAuthErrorResponse', () => {
+  it('maps MustChangePasswordError to 403', async () => {
+    const response = staffAuthErrorResponse(new MustChangePasswordError())
+    expect(response.status).toBe(403)
   })
 })

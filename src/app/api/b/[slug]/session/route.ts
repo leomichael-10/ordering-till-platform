@@ -16,8 +16,11 @@ function invalidCredentialsResponse() {
 }
 
 export async function POST(request: Request, { params }: { params: Promise<{ slug: string }> }) {
-  const rateLimit = await checkRateLimit(`session:${getClientIp(request)}`, 5, 60 * 1000)
-  if (!rateLimit.allowed) {
+  const ip = getClientIp(request)
+  // A broad per-IP ceiling catches someone trying many different usernames or businesses;
+  // the narrower per-(ip, slug, username) limit below catches brute-forcing one account.
+  const ipRateLimit = await checkRateLimit(`session-ip:${ip}`, 60, 60 * 1000)
+  if (!ipRateLimit.allowed) {
     return NextResponse.json({ error: 'Too many requests' }, { status: 429 })
   }
 
@@ -32,6 +35,11 @@ export async function POST(request: Request, { params }: { params: Promise<{ slu
   const { username, password } = body
   if (typeof username !== 'string' || typeof password !== 'string') {
     return invalidCredentialsResponse()
+  }
+
+  const rateLimit = await checkRateLimit(`session:${ip}:${slug}:${username}`, 5, 60 * 1000)
+  if (!rateLimit.allowed) {
+    return NextResponse.json({ error: 'Too many requests' }, { status: 429 })
   }
 
   const account = await prisma.account.findUnique({ where: { slug } })

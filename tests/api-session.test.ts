@@ -15,7 +15,7 @@ function sessionRequest(slug: string, body: unknown, ip: string = crypto.randomU
 describe('POST /api/b/[slug]/session', () => {
   it('signs in a known cashier and sets a session cookie scoped to their account', async () => {
     const choco = await prisma.account.findUniqueOrThrow({ where: { slug: 'choco' } })
-    const response = await sessionRequest('choco', { username: 'omar', password: 'ChocoCashier123' })
+    const response = await sessionRequest('choco', { username: 'omar', password: process.env.SEED_CHOCO_CASHIER_PASSWORD })
     expect(response.status).toBe(200)
     const setCookie = response.headers.get('set-cookie') ?? ''
     expect(setCookie).toContain('HttpOnly')
@@ -39,7 +39,7 @@ describe('POST /api/b/[slug]/session', () => {
     await prisma.user.update({ where: { id: omar.id }, data: { active: false } })
     try {
       const ip = crypto.randomUUID()
-      const deactivated = await sessionRequest('choco', { username: 'omar', password: 'ChocoCashier123' }, ip)
+      const deactivated = await sessionRequest('choco', { username: 'omar', password: process.env.SEED_CHOCO_CASHIER_PASSWORD }, ip)
       const wrongPassword = await sessionRequest('choco', { username: 'omar', password: 'wrongpassword123' }, ip)
       expect(deactivated.status).toBe(wrongPassword.status)
       expect(await deactivated.json()).toEqual(await wrongPassword.json())
@@ -65,12 +65,27 @@ describe('POST /api/b/[slug]/session', () => {
 })
 
 describe('rate limiting', () => {
-  it('returns 429 after 5 sign-in attempts from the same IP within a minute', async () => {
+  it('returns 429 after 5 sign-in attempts against the same account from the same IP within a minute', async () => {
     const ip = crypto.randomUUID()
     for (let i = 0; i < 5; i++) {
       await sessionRequest('choco', { username: 'omar', password: 'wrongpassword123' }, ip)
     }
     const sixth = await sessionRequest('choco', { username: 'omar', password: 'wrongpassword123' }, ip)
     expect(sixth.status).toBe(429)
+  })
+
+  it('returns 429 once the per-IP ceiling of 60 sign-in attempts in a minute is reached, regardless of username', async () => {
+    const ip = crypto.randomUUID()
+    const key = `session-ip:${ip}`
+    try {
+      // Reaching 60 real attempts would take this test well past any sane timeout against a
+      // real database, so the ceiling's own 60 hits are seeded directly; the behaviour under
+      // test is what the 61st request does, not how the first 60 got recorded.
+      await prisma.rateLimitHit.createMany({ data: Array.from({ length: 60 }, () => ({ key })) })
+      const response = await sessionRequest('choco', { username: 'one-more', password: 'wrongpassword123' }, ip)
+      expect(response.status).toBe(429)
+    } finally {
+      await prisma.rateLimitHit.deleteMany({ where: { key } })
+    }
   })
 })
