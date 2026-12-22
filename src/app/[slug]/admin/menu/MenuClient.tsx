@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from 'react'
 import { useAdminError } from '../AdminShell'
+import { centsToEgp, egpToCents } from '../../../../lib/money'
 
 type MenuItem = {
   id: string
@@ -18,7 +19,7 @@ export function MenuClient({ slug }: { slug: string }) {
   const [loading, setLoading] = useState(true)
   const [newName, setNewName] = useState('')
   const [newCategory, setNewCategory] = useState('')
-  const [newPriceCents, setNewPriceCents] = useState('')
+  const [newPriceEgp, setNewPriceEgp] = useState('')
 
   async function load() {
     setLoading(true)
@@ -46,7 +47,7 @@ export function MenuClient({ slug }: { slug: string }) {
         slug,
         name: newName,
         category: newCategory || null,
-        priceCents: Number(newPriceCents),
+        priceCents: egpToCents(Number(newPriceEgp)),
       }),
     })
     if (!response.ok) {
@@ -56,12 +57,11 @@ export function MenuClient({ slug }: { slug: string }) {
     }
     setNewName('')
     setNewCategory('')
-    setNewPriceCents('')
+    setNewPriceEgp('')
     await load()
   }
 
-  async function handleUpdate(id: string, data: Partial<Pick<MenuItem, 'name' | 'priceCents' | 'available'>>) {
-    setError(null)
+  async function patchItem(id: string, data: Partial<Pick<MenuItem, 'name' | 'category' | 'priceCents' | 'available' | 'sortOrder'>>) {
     const response = await fetch(`/api/admin/menu/${id}`, {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
@@ -70,9 +70,23 @@ export function MenuClient({ slug }: { slug: string }) {
     if (!response.ok) {
       const body = await response.json().catch(() => ({}))
       setError(body.error ?? 'Could not update the item.')
-      await load()
-      return
     }
+    return response.ok
+  }
+
+  async function handleUpdate(id: string, data: Partial<Pick<MenuItem, 'name' | 'category' | 'priceCents' | 'available'>>) {
+    setError(null)
+    await patchItem(id, data)
+    await load()
+  }
+
+  async function moveItem(index: number, direction: -1 | 1) {
+    const otherIndex = index + direction
+    if (otherIndex < 0 || otherIndex >= items.length) return
+    setError(null)
+    const a = items[index]
+    const b = items[otherIndex]
+    await Promise.all([patchItem(a.id, { sortOrder: b.sortOrder }), patchItem(b.id, { sortOrder: a.sortOrder })])
     await load()
   }
 
@@ -98,8 +112,28 @@ export function MenuClient({ slug }: { slug: string }) {
         <p className="mb-4 text-sm text-black/60 dark:text-white/60">No drinks yet — add the first one below.</p>
       ) : (
         <ul className="mb-6 space-y-2">
-          {items.map((item) => (
+          {items.map((item, index) => (
             <li key={item.id} className="flex flex-wrap items-center gap-3 rounded border border-black/10 p-3 dark:border-white/10">
+              <div className="flex flex-col">
+                <button
+                  type="button"
+                  onClick={() => moveItem(index, -1)}
+                  disabled={index === 0}
+                  aria-label="Move up"
+                  className="leading-none disabled:opacity-30"
+                >
+                  ▲
+                </button>
+                <button
+                  type="button"
+                  onClick={() => moveItem(index, 1)}
+                  disabled={index === items.length - 1}
+                  aria-label="Move down"
+                  className="leading-none disabled:opacity-30"
+                >
+                  ▼
+                </button>
+              </div>
               <input
                 key={`name-${item.id}-${item.name}`}
                 className="min-w-0 flex-1 bg-transparent"
@@ -114,18 +148,33 @@ export function MenuClient({ slug }: { slug: string }) {
                 }}
               />
               <input
+                key={`category-${item.id}-${item.category}`}
+                placeholder="Category"
+                className="w-32 bg-transparent"
+                defaultValue={item.category ?? ''}
+                onBlur={(e) => {
+                  const value = e.target.value.trim()
+                  const next = value === '' ? null : value
+                  if (next !== item.category) handleUpdate(item.id, { category: next })
+                }}
+              />
+              <input
                 key={`price-${item.id}-${item.priceCents}`}
                 type="number"
-                className="w-24 bg-transparent"
-                defaultValue={item.priceCents}
+                step="0.01"
+                min="0"
+                title="Price in EGP"
+                className="w-20 bg-transparent"
+                defaultValue={centsToEgp(item.priceCents)}
                 onBlur={(e) => {
                   const raw = e.target.value.trim()
-                  const value = Number(raw)
-                  if (raw === '' || !Number.isInteger(value) || value < 0) {
-                    e.target.value = String(item.priceCents)
+                  const egp = Number(raw)
+                  if (raw === '' || !Number.isFinite(egp) || egp < 0) {
+                    e.target.value = String(centsToEgp(item.priceCents))
                     return
                   }
-                  if (value !== item.priceCents) handleUpdate(item.id, { priceCents: value })
+                  const cents = egpToCents(egp)
+                  if (cents !== item.priceCents) handleUpdate(item.id, { priceCents: cents })
                 }}
               />
               <label className="flex items-center gap-1 text-sm">
@@ -159,12 +208,14 @@ export function MenuClient({ slug }: { slug: string }) {
           className="rounded border border-black/20 bg-transparent px-2 py-1 dark:border-white/20"
         />
         <input
-          placeholder="Price in piastres"
+          placeholder="Price (EGP)"
           type="number"
+          step="0.01"
+          min="0"
           required
-          value={newPriceCents}
-          onChange={(e) => setNewPriceCents(e.target.value)}
-          className="w-36 rounded border border-black/20 bg-transparent px-2 py-1 dark:border-white/20"
+          value={newPriceEgp}
+          onChange={(e) => setNewPriceEgp(e.target.value)}
+          className="w-28 rounded border border-black/20 bg-transparent px-2 py-1 dark:border-white/20"
         />
         <button type="submit" className="rounded bg-foreground px-4 py-1.5 text-sm text-background">
           Add drink

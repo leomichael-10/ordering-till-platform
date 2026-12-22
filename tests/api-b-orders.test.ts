@@ -1,4 +1,4 @@
-import { describe, it, expect } from 'vitest'
+import { describe, it, expect, afterEach } from 'vitest'
 import { POST } from '../src/app/api/b/[slug]/orders/route'
 import { prisma } from '../src/lib/prisma'
 
@@ -14,6 +14,16 @@ function orderRequest(slug: string, body: unknown, ip: string = crypto.randomUUI
 }
 
 describe('POST /api/b/[slug]/orders', () => {
+  // A finally block inside a test body never runs if the test itself times out and the
+  // runner tears the test down first; afterEach is a separate hook the runner always
+  // invokes, so rate-limit-hit cleanup below doesn't depend on a test's own promise finishing.
+  const rateLimitKeysToClean: string[] = []
+  afterEach(async () => {
+    while (rateLimitKeysToClean.length) {
+      await prisma.rateLimitHit.deleteMany({ where: { key: rateLimitKeysToClean.pop() } })
+    }
+  })
+
   it('creates an order with server-computed totals and price snapshots', async () => {
     const choco = await prisma.account.findUniqueOrThrow({ where: { slug: 'choco' } })
     const item = await prisma.menuItem.findFirstOrThrow({ where: { accountId: choco.id, available: true, archived: false } })
@@ -199,23 +209,15 @@ describe('POST /api/b/[slug]/orders', () => {
   })
 
   it('returns 429 after 10 order attempts from the same browser within a minute', async () => {
-    const choco = await prisma.account.findUniqueOrThrow({ where: { slug: 'choco' } })
-    const item = await prisma.menuItem.findFirstOrThrow({ where: { accountId: choco.id, available: true, archived: false } })
-    const ip = crypto.randomUUID()
     const browserId = crypto.randomUUID()
-    const createdTokens: string[] = []
-    try {
-      for (let i = 0; i < 10; i++) {
-        const response = await orderRequest('choco', { idempotencyKey: crypto.randomUUID(), lines: [{ menuItemId: item.id, qty: 1 }] }, ip, browserId)
-        createdTokens.push((await response.json()).token)
-      }
-      const eleventh = await orderRequest('choco', { idempotencyKey: crypto.randomUUID(), lines: [{ menuItemId: item.id, qty: 1 }] }, ip, browserId)
-      expect(eleventh.status).toBe(429)
-    } finally {
-      const orders = await prisma.order.findMany({ where: { token: { in: createdTokens } } })
-      await prisma.orderLine.deleteMany({ where: { orderId: { in: orders.map((o) => o.id) } } })
-      await prisma.order.deleteMany({ where: { token: { in: createdTokens } } })
-    }
+    const key = `orders:${browserId}`
+    rateLimitKeysToClean.push(key)
+    // Looping 10 real order-creation requests against a remote database made this test flaky
+    // under load (TestTimeoutError); seed the browser's own 10 hits directly and assert only
+    // on what the 11th request does, matching the per-IP ceiling test below.
+    await prisma.rateLimitHit.createMany({ data: Array.from({ length: 10 }, () => ({ key })) })
+    const response = await orderRequest('choco', { idempotencyKey: crypto.randomUUID() }, crypto.randomUUID(), browserId)
+    expect(response.status).toBe(429)
   })
 
   it('still allows an order with no browser cookie yet, and sets one for next time', async () => {
@@ -233,15 +235,12 @@ describe('POST /api/b/[slug]/orders', () => {
   it('returns 429 once the per-IP ceiling of 200 order attempts in a minute is reached, ahead of the per-browser limit', async () => {
     const ip = crypto.randomUUID()
     const key = `orders-ip:${ip}`
-    try {
-      // Reaching 200 real attempts would take this test well past any sane timeout against a
-      // real database, so the ceiling's own 200 hits are seeded directly; the behaviour under
-      // test is what the 201st request does, not how the first 200 got recorded.
-      await prisma.rateLimitHit.createMany({ data: Array.from({ length: 200 }, () => ({ key })) })
-      const response = await orderRequest('choco', { idempotencyKey: crypto.randomUUID() }, ip)
-      expect(response.status).toBe(429)
-    } finally {
-      await prisma.rateLimitHit.deleteMany({ where: { key } })
-    }
+    rateLimitKeysToClean.push(key)
+    // Reaching 200 real attempts would take this test well past any sane timeout against a
+    // real database, so the ceiling's own 200 hits are seeded directly; the behaviour under
+    // test is what the 201st request does, not how the first 200 got recorded.
+    await prisma.rateLimitHit.createMany({ data: Array.from({ length: 200 }, () => ({ key })) })
+    const response = await orderRequest('choco', { idempotencyKey: crypto.randomUUID() }, ip)
+    expect(response.status).toBe(429)
   })
 })

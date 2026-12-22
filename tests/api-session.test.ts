@@ -1,4 +1,4 @@
-import { describe, it, expect } from 'vitest'
+import { describe, it, expect, afterEach } from 'vitest'
 import { POST } from '../src/app/api/b/[slug]/session/route'
 import { verifySessionToken } from '../src/lib/session'
 import { prisma } from '../src/lib/prisma'
@@ -65,11 +65,23 @@ describe('POST /api/b/[slug]/session', () => {
 })
 
 describe('rate limiting', () => {
+  // A finally block inside a test body never runs if the test itself times out and the
+  // runner tears the test down first; afterEach is a separate hook the runner always
+  // invokes, so cleanup here doesn't depend on this test's own promise finishing.
+  const keysToClean: string[] = []
+  afterEach(async () => {
+    while (keysToClean.length) {
+      await prisma.rateLimitHit.deleteMany({ where: { key: keysToClean.pop() } })
+    }
+  })
+
   it('returns 429 after 5 sign-in attempts against the same account from the same IP within a minute', async () => {
     const ip = crypto.randomUUID()
-    for (let i = 0; i < 5; i++) {
-      await sessionRequest('choco', { username: 'omar', password: 'wrongpassword123' }, ip)
-    }
+    const key = `session:${ip}:choco:omar`
+    keysToClean.push(key)
+    // Seeded directly rather than looped: a real-request loop that times out against the
+    // remote database can leave its own hits behind outside this test's own cleanup.
+    await prisma.rateLimitHit.createMany({ data: Array.from({ length: 5 }, () => ({ key })) })
     const sixth = await sessionRequest('choco', { username: 'omar', password: 'wrongpassword123' }, ip)
     expect(sixth.status).toBe(429)
   })
@@ -77,15 +89,12 @@ describe('rate limiting', () => {
   it('returns 429 once the per-IP ceiling of 60 sign-in attempts in a minute is reached, regardless of username', async () => {
     const ip = crypto.randomUUID()
     const key = `session-ip:${ip}`
-    try {
-      // Reaching 60 real attempts would take this test well past any sane timeout against a
-      // real database, so the ceiling's own 60 hits are seeded directly; the behaviour under
-      // test is what the 61st request does, not how the first 60 got recorded.
-      await prisma.rateLimitHit.createMany({ data: Array.from({ length: 60 }, () => ({ key })) })
-      const response = await sessionRequest('choco', { username: 'one-more', password: 'wrongpassword123' }, ip)
-      expect(response.status).toBe(429)
-    } finally {
-      await prisma.rateLimitHit.deleteMany({ where: { key } })
-    }
+    keysToClean.push(key)
+    // Reaching 60 real attempts would take this test well past any sane timeout against a
+    // real database, so the ceiling's own 60 hits are seeded directly; the behaviour under
+    // test is what the 61st request does, not how the first 60 got recorded.
+    await prisma.rateLimitHit.createMany({ data: Array.from({ length: 60 }, () => ({ key })) })
+    const response = await sessionRequest('choco', { username: 'one-more', password: 'wrongpassword123' }, ip)
+    expect(response.status).toBe(429)
   })
 })

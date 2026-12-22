@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server'
 import { MustChangePasswordError, readSessionCookie, requireStaff, TenantMismatchError, UnauthenticatedError } from '../../../../lib/auth'
 import { homePathFor } from '../../../../lib/roles'
 import { createSessionToken, SESSION_COOKIE_NAME } from '../../../../lib/session'
+import { isValidSlugFormat } from '../../../../lib/signupSlug'
 
 const SIXTEEN_HOURS_SECONDS = 16 * 60 * 60
 
@@ -17,8 +18,11 @@ const SIXTEEN_HOURS_SECONDS = 16 * 60 * 60
 export async function GET(request: Request) {
   const url = new URL(request.url)
   const slug = url.searchParams.get('slug')
-  if (!slug) {
-    return NextResponse.json({ error: 'Missing slug' }, { status: 400 })
+  // slug is interpolated straight into every redirect Location below (including the error
+  // branches); without this check a value like "/evil.example.com" produces a protocol-relative
+  // "//evil.example.com/..." redirect, since it's the whole account-less `/${slug}/staff` path.
+  if (!slug || !isValidSlugFormat(slug)) {
+    return NextResponse.json({ error: 'Missing or invalid slug' }, { status: 400 })
   }
 
   const cookieValue = readSessionCookie(request)

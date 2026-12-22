@@ -1,8 +1,21 @@
-import { describe, it, expect, vi } from 'vitest'
+import { describe, it, expect, vi, beforeAll, afterEach } from 'vitest'
 import { execSync } from 'node:child_process'
 import { prisma } from '../src/lib/prisma'
 
 const SLUGS = ['choco', 'morabba3-9'] as const
+
+// A test file run that times out mid-execSync can leave a stray event behind
+// (the cleanup `finally` block does not reliably run once Vitest has already
+// reported the timeout). Self-heal before asserting exact counts, so a prior
+// run's leak cannot cascade into this one.
+beforeAll(async () => {
+  for (const slug of SLUGS) {
+    const account = await prisma.account.findUnique({ where: { slug } })
+    if (account) {
+      await prisma.event.deleteMany({ where: { accountId: account.id, name: { not: 'First event' } } })
+    }
+  }
+})
 
 describe('seed data: tenant isolation', () => {
   it('creates exactly two accounts with the expected slugs', async () => {
@@ -76,7 +89,7 @@ describe('seed data: tenant isolation', () => {
 
   it('re-running the seed script does not duplicate rows', () => {
     execSync('npm run prisma:seed', { stdio: 'inherit' })
-  })
+  }, 60000)
 
   it('still has exactly 2 accounts, 4 users, 12 menu items and 2 events for the two tenants after reseeding', async () => {
     const accounts = await prisma.account.findMany({ where: { slug: { in: [...SLUGS] } } })
@@ -105,7 +118,7 @@ describe('re-seeding resets drift from the fixtures', () => {
     expect(omarAfter.role).toBe('CASHIER')
     expect(omarAfter.active).toBe(true)
     expect(omarAfter.mustChangePassword).toBe(true)
-  })
+  }, 60000)
 
   it('restores the account\'s currency and staffDiscountPct', async () => {
     const choco = await prisma.account.findUniqueOrThrow({ where: { slug: 'choco' } })
@@ -119,6 +132,18 @@ describe('re-seeding resets drift from the fixtures', () => {
     const chocoAfter = await prisma.account.findUniqueOrThrow({ where: { id: choco.id } })
     expect(chocoAfter.currency).toBe('EGP')
     expect(chocoAfter.staffDiscountPct).toBe(30)
+  }, 60000)
+
+  // A finally block inside a test body never runs if the test itself times out and the
+  // runner tears the test down first (this is exactly how a prior run of this test once
+  // left a stray "Winter party" event behind); afterEach is a separate hook the runner
+  // always invokes, so cleanup here doesn't depend on this test's own promise finishing.
+  let laterEventId: string | undefined
+  afterEach(async () => {
+    if (laterEventId) {
+      await prisma.event.delete({ where: { id: laterEventId } }).catch(() => {})
+      laterEventId = undefined
+    }
   })
 
   it('clears isCurrent on any other event, leaving only "First event" current', async () => {
@@ -135,16 +160,14 @@ describe('re-seeding resets drift from the fixtures', () => {
         staffDiscountPct: 30,
       },
     })
-    try {
-      execSync('npm run prisma:seed', { stdio: 'inherit' })
+    laterEventId = laterEvent.id
 
-      const current = await prisma.event.findMany({ where: { accountId: choco.id, isCurrent: true } })
-      expect(current).toHaveLength(1)
-      expect(current[0].name).toBe('First event')
-    } finally {
-      await prisma.event.delete({ where: { id: laterEvent.id } })
-    }
-  })
+    execSync('npm run prisma:seed', { stdio: 'inherit' })
+
+    const current = await prisma.event.findMany({ where: { accountId: choco.id, isCurrent: true } })
+    expect(current).toHaveLength(1)
+    expect(current[0].name).toBe('First event')
+  }, 60000)
 })
 
 describe('prisma client singleton', () => {

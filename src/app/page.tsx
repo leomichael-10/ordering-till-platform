@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { StaffSignInBox } from "../components/StaffSignInBox";
 
 export default function Home() {
   return (
@@ -18,13 +19,10 @@ export default function Home() {
       >
         Create your business
       </Link>
-      <p className="text-sm text-black/60 dark:text-white/60">
-        Already have a business set up? Staff sign in at{" "}
-        <code className="rounded bg-black/[.05] px-1 py-0.5 font-mono dark:bg-white/[.06]">
-          /your-business-slug/staff
-        </code>
-        .
-      </p>
+      <div className="space-y-2">
+        <p className="text-sm text-black/60 dark:text-white/60">Already have a business set up?</p>
+        <StaffSignInBox />
+      </div>
     </main>
   );
 }

@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from 'react'
 import { useAdminError } from '../AdminShell'
+import { QrCode } from '../../../../components/QrCode'
 
 type Account = {
   name: string
@@ -14,6 +15,12 @@ export function SettingsClient({ slug }: { slug: string }) {
   const setError = useAdminError()
   const [account, setAccount] = useState<Account | null>(null)
   const [saved, setSaved] = useState(false)
+  const [copied, setCopied] = useState(false)
+  const [customerUrl, setCustomerUrl] = useState('')
+
+  useEffect(() => {
+    setCustomerUrl(`${window.location.origin}/${slug}`)
+  }, [slug])
 
   async function load() {
     const response = await fetch(`/api/admin/account?slug=${encodeURIComponent(slug)}`)
@@ -55,6 +62,40 @@ export function SettingsClient({ slug }: { slug: string }) {
   return (
     <div className="max-w-md">
       <h1 className="mb-4 text-xl font-semibold">Settings</h1>
+
+      <style>{`
+        @media print {
+          body * { visibility: hidden !important; }
+          #customer-link-print, #customer-link-print * { visibility: visible !important; }
+          #customer-link-print { position: absolute; left: 0; top: 0; }
+        }
+      `}</style>
+      <section id="customer-link-print" className="mb-8 rounded border border-black/10 p-4 dark:border-white/10">
+        <h2 className="mb-2 font-semibold">Customer ordering link</h2>
+        <p className="mb-3 break-all text-sm text-black/70 dark:text-white/70">{customerUrl}</p>
+        {customerUrl && (
+          <div className="mb-3 inline-block rounded bg-white p-3">
+            <QrCode value={customerUrl} />
+          </div>
+        )}
+        <div className="flex flex-wrap gap-2">
+          <button
+            type="button"
+            onClick={async () => {
+              await navigator.clipboard.writeText(customerUrl)
+              setCopied(true)
+              setTimeout(() => setCopied(false), 2000)
+            }}
+            className="rounded border border-black/20 px-3 py-1.5 text-sm dark:border-white/20"
+          >
+            {copied ? 'Copied!' : 'Copy link'}
+          </button>
+          <button type="button" onClick={() => window.print()} className="rounded border border-black/20 px-3 py-1.5 text-sm dark:border-white/20">
+            Print
+          </button>
+        </div>
+      </section>
+
       <form onSubmit={handleSave} className="space-y-4">
         <label className="block">
           <span className="block text-sm text-black/60 dark:text-white/60">Business name</span>

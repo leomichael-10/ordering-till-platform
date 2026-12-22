@@ -49,4 +49,10 @@ describe('GET /api/session/refresh', () => {
     const response = await refreshRequest(undefined, undefined)
     expect(response.status).toBe(400)
   })
+
+  it('rejects a slug shaped like a protocol-relative URL instead of building an open-redirect Location from it', async () => {
+    const response = await refreshRequest(encodeURIComponent('/evil.example.com'), undefined)
+    expect(response.status).toBe(400)
+    expect(response.headers.get('location')).toBeNull()
+  })
 })

@@ -1,5 +1,6 @@
 import argon2 from 'argon2'
 import { prisma } from '../src/lib/prisma'
+import { assertDevDatabase } from '../src/lib/devDbGuard'
 
 function requireEnv(name: string): string {
   const value = process.env[name]
@@ -182,6 +183,7 @@ async function main() {
   if (process.env.ALLOW_SEED !== '1') {
     throw new Error('Refusing to run the seed script: set ALLOW_SEED=1 to confirm this is not the production database.')
   }
+  assertDevDatabase()
   const accountIds: string[] = []
   for (const fixture of ACCOUNTS) {
     const account = await seedAccount(fixture)

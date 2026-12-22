@@ -5,10 +5,9 @@ import { prisma } from '../../../lib/prisma'
 import { createSessionToken, SESSION_COOKIE_NAME } from '../../../lib/session'
 import { defaultCodePrefix } from '../../../lib/codePrefix'
 import { checkRateLimit, getClientIp } from '../../../lib/rateLimit'
+import { isValidSlugFormat } from '../../../lib/signupSlug'
 
 const SIXTEEN_HOURS_SECONDS = 16 * 60 * 60
-const RESERVED_SLUGS = ['api', 'signup', 'o', 'admin', 'till', 'staff', '_next']
-const SLUG_PATTERN = /^[a-z0-9-]+$/
 
 type SignupBody = {
   businessName: string
@@ -30,23 +29,26 @@ export async function POST(request: Request) {
   } catch {
     return NextResponse.json({ error: 'Malformed request body' }, { status: 400 })
   }
-  const { businessName, slug, username, password, inviteCode } = body
+  const { slug, password, inviteCode } = body
 
   const expectedInviteCode = process.env.INVITE_CODE
   if (!expectedInviteCode || inviteCode !== expectedInviteCode) {
     return NextResponse.json({ error: 'Invalid invite code' }, { status: 401 })
   }
 
+  const businessName = typeof body.businessName === 'string' ? body.businessName.trim() : body.businessName
+  const username = typeof body.username === 'string' ? body.username.trim() : body.username
+
   if (
-    typeof businessName !== 'string' || businessName.trim().length === 0 ||
+    typeof businessName !== 'string' || businessName.length === 0 ||
     typeof slug !== 'string' ||
-    typeof username !== 'string' || username.trim().length === 0 ||
+    typeof username !== 'string' || username.length === 0 ||
     typeof password !== 'string'
   ) {
     return NextResponse.json({ error: 'Missing or invalid fields' }, { status: 400 })
   }
 
-  if (!SLUG_PATTERN.test(slug) || RESERVED_SLUGS.includes(slug)) {
+  if (!isValidSlugFormat(slug)) {
     return NextResponse.json({ error: 'That slug is not allowed' }, { status: 400 })
   }
 

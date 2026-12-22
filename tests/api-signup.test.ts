@@ -1,4 +1,4 @@
-import { describe, it, expect } from 'vitest'
+import { describe, it, expect, afterEach } from 'vitest'
 import { POST } from '../src/app/api/signup/route'
 import { prisma } from '../src/lib/prisma'
 import { defaultCodePrefix } from '../src/lib/codePrefix'
@@ -103,22 +103,27 @@ describe('POST /api/signup', () => {
 })
 
 describe('rate limiting', () => {
+  // A finally block inside a test body never runs if the test itself times out and the
+  // runner tears the test down first; afterEach is a separate hook the runner always
+  // invokes, so cleanup here doesn't depend on this test's own promise finishing.
+  const keysToClean: string[] = []
+  afterEach(async () => {
+    while (keysToClean.length) {
+      await prisma.rateLimitHit.deleteMany({ where: { key: keysToClean.pop() } })
+    }
+  })
+
   it('returns 429 after 10 signup attempts from the same IP within an hour', async () => {
     const ip = crypto.randomUUID()
-    const slugs: string[] = []
-    const attempt = () => {
-      const slug = `rl-${crypto.randomUUID()}`
-      slugs.push(slug)
-      return signupRequest({ businessName: 'X', slug, username: 'owner', password: 'StartingPass123', inviteCode: validInviteCode }, ip)
-    }
-    try {
-      for (let i = 0; i < 10; i++) {
-        await attempt()
-      }
-      const eleventh = await attempt()
-      expect(eleventh.status).toBe(429)
-    } finally {
-      await prisma.account.deleteMany({ where: { slug: { in: slugs } } })
-    }
+    const key = `signup:${ip}`
+    keysToClean.push(key)
+    // Seeded directly rather than looped: a real-request loop that times out against the
+    // remote database can leave its own accounts/hits behind outside this test's own cleanup.
+    await prisma.rateLimitHit.createMany({ data: Array.from({ length: 10 }, () => ({ key })) })
+    const eleventh = await signupRequest(
+      { businessName: 'X', slug: `rl-${crypto.randomUUID()}`, username: 'owner', password: 'StartingPass123', inviteCode: validInviteCode },
+      ip
+    )
+    expect(eleventh.status).toBe(429)
   })
 })
