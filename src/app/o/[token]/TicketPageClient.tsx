@@ -78,7 +78,9 @@ export function TicketPageClient({ token, initialOrder }: { token: string; initi
 
   useEffect(() => {
     if (canvasRef.current) {
-      const url = `${process.env.NEXT_PUBLIC_BASE_URL}/o/${token}`
+      // Falls back to the page's own origin so the QR is never "undefined/o/..." if the
+      // base-URL env var is unset or wrong in a given deployment.
+      const url = `${process.env.NEXT_PUBLIC_BASE_URL || window.location.origin}/o/${token}`
       QRCode.toCanvas(canvasRef.current, url, { width: 240, errorCorrectionLevel: 'M' }).catch(() => {})
     }
   }, [token])

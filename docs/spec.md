@@ -631,10 +631,12 @@ later is not a rewrite.
   transaction, which is why order creation should already be one Prisma
   transaction.
 - **More roles.** Owner and cashier only. A manager role fits the existing
-  enum without a migration if it comes up.
+  enum without a migration if it comes up. *(Overtaken — see Resolved open
+  questions #3: a WAITER role was added after Phase 5.)*
 - **Printed receipts.** The ticket URL is the receipt. A thermal printer
   needs an ESC/POS bridge on a local machine, which does not fit a Vercel
-  deployment.
+  deployment. *(Overtaken — see Resolved open questions #6: the till prints
+  via the browser instead.)*
 - **Kitchen or barista display.** If drinks start taking real time to
   make, a `/[slug]/till/prep` screen reading the same `PAID` orders is a
   small addition; the status enum would gain `READY`.
@@ -656,3 +658,49 @@ The original spec left two questions open. Both are now decided:
    environment variable is checked by `POST /api/signup`; a request
    without a matching code is rejected. This matches "only you and a few
    businesses you know" for now. Lands in Phase 2 (accounts and auth).
+
+What follows was decided after Phase 5, outside this spec's original
+build order, while adding a waiter role and a basic till. The till/waiter
+bug-fix pass that followed settled the rest of these and finished what
+the basic version only started.
+
+3. **A third role was added: WAITER.** `Role = OWNER | CASHIER | WAITER`.
+   A waiter takes an order and the cash at the table (`POST
+   /api/staff/orders`, shared with the cashier's counter orders) and
+   shows the customer the QR to photograph; the order is created `PAID`
+   straight away, same as a counter order. `TILL_ROLES = [OWNER, CASHIER]`
+   still gates `/[slug]/till` and its API routes; `ORDER_TAKING_ROLES =
+   [OWNER, CASHIER, WAITER]` gates order creation. An owner can also use
+   the waiter screen.
+4. **Gifts** are cashier and owner only, never a waiter: `OrderLine.isGift`
+   is honored server-side only for those two roles (forced `false`
+   otherwise, including for a customer's own order), excluded from the
+   discount base and the total, and shown to the till as `giftCents`.
+5. **Voiding a paid order.** A waiter/cashier/counter order is created
+   `PAID` and is never edited — a mistake is voided and rung up again.
+   `POST /api/till/orders/[id]/void` (cashier or owner, version-checked)
+   turns any non-`CANCELLED` order `CANCELLED`, stamped with who, when
+   and a required reason (`cancelReason`). Once the customer has
+   collected the order (`collectedAt` set), only the owner can still void
+   it. The 30-minute auto-cancel above is the one case with no staff
+   member and no reason: `cancelledById` and `cancelReason` stay null.
+6. **Printed receipts, revisited.** Rather than the ticket URL alone, the
+   till also prints a physical receipt for the bar: `window.print()` from
+   a hidden print-only node, meant for Chrome started with
+   `--kiosk-printing` so it goes straight to the receipt printer with no
+   dialog. This still needs a local machine at the counter; it is not a
+   server-side PDF, so it fits a Vercel deployment the same way the rest
+   of the till does.
+7. **The owner's own sales report.** `/[slug]/admin/report` (new, owner
+   only) answers "how did today/this event go?" for the business's own
+   owner — today (Cairo) or the current event, total sales and paid
+   orders, what is still waiting for hand-over, and a per-staff
+   breakdown. The cross-business `/admin` login (Michael's own, across
+   every linked business) already had this; the owner signed in at
+   `/[slug]/staff` had no equivalent screen at all until this was added.
+8. **The PLACED → CLAIMED transition was never built.** The schema has
+   `claimedById`/`claimedAt` and `CLAIMED` in `OrderStatus`, and the pay
+   route's and till UI's status checks still allow for it, but no code
+   anywhere sets an order to `CLAIMED` — there is no claim endpoint. This
+   is dead code today, left in place rather than guessed at; a till scan
+   or lookup goes straight from `PLACED` to `PAID` or `CANCELLED`.
