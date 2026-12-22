@@ -112,33 +112,33 @@ export function OrderPad({
 
   return (
     <div>
-      {loadError && <p className="mb-3 rounded bg-red-100 p-2 text-sm text-red-800 dark:bg-red-950 dark:text-red-200">{loadError}</p>}
+      {loadError && <p className="mb-3 rounded bg-red-950 p-2 text-sm text-red-200">{loadError}</p>}
       {categories.map((category) => (
         <section key={category} className="mb-4">
-          <h3 className="mb-2 text-xs font-semibold uppercase tracking-wide text-black/50 dark:text-white/50">{category}</h3>
+          <h3 className="mb-2 text-xs font-semibold uppercase tracking-wide text-white/50">{category}</h3>
           <ul className={compact ? 'grid grid-cols-2 gap-2' : 'space-y-2'}>
             {items
               .filter((item) => (item.category ?? 'Menu') === category)
               .map((item) => (
-                <li key={item.id} className={`flex items-center gap-2 rounded border border-black/10 p-2 dark:border-white/15 ${item.available ? '' : 'opacity-40'}`}>
+                <li key={item.id} className={`rounded border border-white/15 p-2 ${item.available ? '' : 'opacity-40'}`}>
                   <button
                     type="button"
                     disabled={!item.available}
                     onClick={() => change(item.id, 1)}
-                    className="min-w-0 flex-1 text-left"
+                    className="block w-full text-left"
                   >
                     <span className="block truncate font-medium">{item.name}</span>
-                    <span className="text-sm text-black/60 dark:text-white/60">
+                    <span className="text-sm text-white/60">
                       {item.available ? formatPrice(item.priceCents, currency) : 'Sold out'}
                     </span>
                   </button>
                   {(cart[item.id]?.qty ?? 0) > 0 && (
-                    <div className="flex items-center gap-2">
-                      <button type="button" onClick={() => change(item.id, -1)} className="h-9 w-9 rounded bg-black/10 text-lg dark:bg-white/15" aria-label={`One less ${item.name}`}>
+                    <div className="mt-2 flex items-center gap-2">
+                      <button type="button" onClick={() => change(item.id, -1)} className="h-9 w-9 rounded bg-white/15 text-lg" aria-label={`One less ${item.name}`}>
                         −
                       </button>
                       <span className="w-6 text-center font-semibold">{cart[item.id].qty}</span>
-                      <button type="button" onClick={() => change(item.id, 1)} className="h-9 w-9 rounded bg-black/10 text-lg dark:bg-white/15" aria-label={`One more ${item.name}`}>
+                      <button type="button" onClick={() => change(item.id, 1)} className="h-9 w-9 rounded bg-white/15 text-lg" aria-label={`One more ${item.name}`}>
                         +
                       </button>
                       {canGift && (
@@ -147,7 +147,7 @@ export function OrderPad({
                           onClick={() => toggleGift(item.id)}
                           aria-pressed={cart[item.id].isGift}
                           className={`rounded px-2 py-1 text-xs font-semibold ${
-                            cart[item.id].isGift ? 'bg-amber-500 text-white' : 'bg-black/10 text-black/60 dark:bg-white/15 dark:text-white/60'
+                            cart[item.id].isGift ? 'bg-amber-500 text-white' : 'bg-white/15 text-white/60'
                           }`}
                         >
                           Gift
@@ -167,10 +167,10 @@ export function OrderPad({
       </label>
 
       {giftCents > 0 && (
-        <p className="mb-3 text-sm text-amber-600 dark:text-amber-400">Gift: {formatPrice(giftCents, currency)} off</p>
+        <p className="mb-3 text-sm text-amber-400">Gift: {formatPrice(giftCents, currency)} off</p>
       )}
 
-      {error && <p role="alert" className="mb-3 text-sm text-red-700 dark:text-red-400">{error}</p>}
+      {error && <p role="alert" className="mb-3 text-sm text-red-400">{error}</p>}
 
       <button
         type="button"
