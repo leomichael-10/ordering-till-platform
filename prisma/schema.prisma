@@ -124,6 +124,9 @@ model Order {
   claimedById    String?
   paidById       String?
   cancelledById  String?
+  // Set by staff when voiding an order; left null for the lazy 30-minute auto-cancel of an
+  // uncollected self-order, which has no staff member and no reason to record.
+  cancelReason   String?
   // The staff member who rang the order up (a waiter at a table or a cashier at the counter).
   // Null means the customer placed it themselves on /[slug]. Per-staff sales, and any future
   // daily target, are counted on this column.

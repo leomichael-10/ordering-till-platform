@@ -9,20 +9,25 @@ type MenuItem = { id: string; name: string; category: string | null; priceCents:
  * Menu + cart for staff who take the cash themselves (waiters at tables, the cashier at the
  * counter). "Cash taken" creates the order already PAID, stamped with the signed-in person.
  */
+type CartLine = { qty: number; isGift: boolean }
+
 export function OrderPad({
   slug,
   currency,
   onPlaced,
   compact = false,
+  canGift = false,
 }: {
   slug: string
   currency: string
   onPlaced: (order: StaffOrder) => void
   compact?: boolean
+  /** Only a cashier or owner may gift a line; a waiter never sees the control. */
+  canGift?: boolean
 }) {
   const [items, setItems] = useState<MenuItem[]>([])
   const [loadError, setLoadError] = useState<string | null>(null)
-  const [cart, setCart] = useState<Record<string, number>>({})
+  const [cart, setCart] = useState<Record<string, CartLine>>({})
   const [staffDiscount, setStaffDiscount] = useState(false)
   const [submitting, setSubmitting] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -47,13 +52,33 @@ export function OrderPad({
   }, [slug])
 
   const lines = useMemo(
-    () => Object.entries(cart).filter(([, qty]) => qty > 0).map(([menuItemId, qty]) => ({ menuItemId, qty })),
-    [cart]
+    () =>
+      Object.entries(cart)
+        .filter(([, line]) => line.qty > 0)
+        .map(([menuItemId, line]) => ({ menuItemId, qty: line.qty, isGift: canGift && line.isGift })),
+    [cart, canGift]
   )
-  const subtotal = lines.reduce((sum, line) => sum + (items.find((i) => i.id === line.menuItemId)?.priceCents ?? 0) * line.qty, 0)
+  const giftCents = lines.reduce(
+    (sum, line) => sum + (line.isGift ? (items.find((i) => i.id === line.menuItemId)?.priceCents ?? 0) * line.qty : 0),
+    0
+  )
+  const subtotal =
+    lines.reduce((sum, line) => sum + (items.find((i) => i.id === line.menuItemId)?.priceCents ?? 0) * line.qty, 0) - giftCents
 
   function change(itemId: string, delta: number) {
-    setCart((current) => ({ ...current, [itemId]: Math.max(0, Math.min(99, (current[itemId] ?? 0) + delta)) }))
+    setCart((current) => {
+      const existing = current[itemId]
+      const qty = Math.max(0, Math.min(99, (existing?.qty ?? 0) + delta))
+      return { ...current, [itemId]: { qty, isGift: existing?.isGift ?? false } }
+    })
+  }
+
+  function toggleGift(itemId: string) {
+    setCart((current) => {
+      const existing = current[itemId]
+      if (!existing || existing.qty === 0) return current
+      return { ...current, [itemId]: { ...existing, isGift: !existing.isGift } }
+    })
   }
 
   async function placeOrder() {
@@ -107,15 +132,27 @@ export function OrderPad({
                       {item.available ? formatPrice(item.priceCents, currency) : 'Sold out'}
                     </span>
                   </button>
-                  {(cart[item.id] ?? 0) > 0 && (
+                  {(cart[item.id]?.qty ?? 0) > 0 && (
                     <div className="flex items-center gap-2">
                       <button type="button" onClick={() => change(item.id, -1)} className="h-9 w-9 rounded bg-black/10 text-lg dark:bg-white/15" aria-label={`One less ${item.name}`}>
                         −
                       </button>
-                      <span className="w-6 text-center font-semibold">{cart[item.id]}</span>
+                      <span className="w-6 text-center font-semibold">{cart[item.id].qty}</span>
                       <button type="button" onClick={() => change(item.id, 1)} className="h-9 w-9 rounded bg-black/10 text-lg dark:bg-white/15" aria-label={`One more ${item.name}`}>
                         +
                       </button>
+                      {canGift && (
+                        <button
+                          type="button"
+                          onClick={() => toggleGift(item.id)}
+                          aria-pressed={cart[item.id].isGift}
+                          className={`rounded px-2 py-1 text-xs font-semibold ${
+                            cart[item.id].isGift ? 'bg-amber-500 text-white' : 'bg-black/10 text-black/60 dark:bg-white/15 dark:text-white/60'
+                          }`}
+                        >
+                          Gift
+                        </button>
+                      )}
                     </div>
                   )}
                 </li>
@@ -128,6 +165,10 @@ export function OrderPad({
         <input type="checkbox" checked={staffDiscount} onChange={(e) => setStaffDiscount(e.target.checked)} />
         Staff discount
       </label>
+
+      {giftCents > 0 && (
+        <p className="mb-3 text-sm text-amber-600 dark:text-amber-400">Gift: {formatPrice(giftCents, currency)} off</p>
+      )}
 
       {error && <p role="alert" className="mb-3 text-sm text-red-700 dark:text-red-400">{error}</p>}
 

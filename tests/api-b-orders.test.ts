@@ -137,6 +137,23 @@ describe('POST /api/b/[slug]/orders', () => {
     }
   })
 
+  it('never gifts a line for a customer, even when the request asks for it', async () => {
+    const choco = await prisma.account.findUniqueOrThrow({ where: { slug: 'choco' } })
+    const item = await prisma.menuItem.findFirstOrThrow({ where: { accountId: choco.id, available: true, archived: false } })
+    const response = await orderRequest('choco', { idempotencyKey: crypto.randomUUID(), lines: [{ menuItemId: item.id, qty: 2, isGift: true }] })
+    expect(response.status).toBe(201)
+    const body = await response.json()
+    expect(body.totalCents).toBe(item.priceCents * 2)
+    const order = await prisma.order.findUniqueOrThrow({ where: { token: body.token }, include: { lines: true } })
+    try {
+      expect(order.giftCents).toBe(0)
+      expect(order.lines[0].isGift).toBe(false)
+    } finally {
+      await prisma.orderLine.deleteMany({ where: { orderId: order.id } })
+      await prisma.order.delete({ where: { id: order.id } })
+    }
+  })
+
   it('rejects a cart with more than 50 lines', async () => {
     const choco = await prisma.account.findUniqueOrThrow({ where: { slug: 'choco' } })
     const item = await prisma.menuItem.findFirstOrThrow({ where: { accountId: choco.id, available: true, archived: false } })

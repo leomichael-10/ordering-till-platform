@@ -17,11 +17,14 @@ export function WaiterClient({
   displayName,
   businessName,
   currency,
+  canGift = false,
 }: {
   slug: string
   displayName: string
   businessName: string
   currency: string
+  /** An owner taking a table order can still gift a line; a waiter never can. */
+  canGift?: boolean
 }) {
   const [placed, setPlaced] = useState<StaffOrder | null>(null)
   const [progress, setProgress] = useState<Progress | null>(null)
@@ -66,6 +69,12 @@ export function WaiterClient({
               </li>
             ))}
           </ul>
+          {placed.giftCents > 0 && (
+            <p className="mt-1 flex justify-between text-sm text-amber-400">
+              <span>Gift</span>
+              <span>−{formatPrice(placed.giftCents, currency)}</span>
+            </p>
+          )}
           {placed.discountCents > 0 && (
             <p className="mt-1 flex justify-between text-sm text-white/60">
               <span>Staff discount</span>
@@ -88,6 +97,7 @@ export function WaiterClient({
         <OrderPad
           slug={slug}
           currency={currency}
+          canGift={canGift}
           onPlaced={(order) => {
             setPlaced(order)
             loadProgress()

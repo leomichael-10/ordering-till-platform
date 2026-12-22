@@ -11,10 +11,11 @@ export function PrintTicket({ order, businessName, currency }: { order: StaffOrd
       <hr style={{ border: 0, borderTop: '1px dashed #000', margin: '6px 0' }} />
       {order.lines.map((line, i) => (
         <div key={i} style={{ display: 'flex', justifyContent: 'space-between', fontSize: '14px', fontWeight: 700 }}>
-          <span>{line.qty} x {line.nameSnapshot}</span>
+          <span>{line.qty} x {line.nameSnapshot}{line.isGift ? ' (GIFT)' : ''}</span>
         </div>
       ))}
       <hr style={{ border: 0, borderTop: '1px dashed #000', margin: '6px 0' }} />
+      {order.giftCents > 0 && <div>Gift −{formatPrice(order.giftCents, currency)}</div>}
       {order.discountCents > 0 && <div>Staff discount −{formatPrice(order.discountCents, currency)}</div>}
       <div style={{ fontWeight: 700 }}>Total {formatPrice(order.totalCents, currency)} · cash</div>
       {order.note && <div>Note: {order.note}</div>}

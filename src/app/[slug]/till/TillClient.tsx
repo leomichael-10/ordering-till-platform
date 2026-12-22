@@ -22,11 +22,13 @@ export function TillClient({
   displayName,
   businessName,
   currency,
+  role,
 }: {
   slug: string
   displayName: string
   businessName: string
   currency: string
+  role: 'OWNER' | 'CASHIER'
 }) {
   const printerKey = `till-printer:${slug}`
   const [printerOn, setPrinterOn] = useState(false)
@@ -161,19 +163,19 @@ export function TillClient({
     [slug]
   )
 
-  async function act(path: 'hand-over' | 'pay') {
+  async function act(path: 'hand-over' | 'pay' | 'void', extra?: Record<string, unknown>) {
     if (!found || busy) return
     setBusy(true)
     try {
       const response = await fetch(`/api/till/orders/${found.id}/${path}`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ slug, version: found.version }),
+        body: JSON.stringify({ slug, version: found.version, ...extra }),
       })
       const body = await response.json()
       if (response.ok) {
         setFound(body as StaffOrder)
-        setLookupMessage(path === 'hand-over' ? 'Handed over.' : 'Paid. It will print now.')
+        setLookupMessage(path === 'hand-over' ? 'Handed over.' : path === 'pay' ? 'Paid. It will print now.' : 'Voided.')
       } else {
         if (body.order) setFound(body.order as StaffOrder)
         setLookupMessage(body.error ?? 'That did not work')
@@ -185,6 +187,18 @@ export function TillClient({
       setBusy(false)
       inputRef.current?.focus()
     }
+  }
+
+  function startVoid() {
+    if (!found || busy) return
+    const reason = window.prompt('Reason for voiding this order:')
+    if (reason === null) return
+    const trimmed = reason.trim()
+    if (!trimmed) {
+      setLookupMessage('A reason is required to void an order.')
+      return
+    }
+    act('void', { reason: trimmed })
   }
 
   return (
@@ -259,7 +273,11 @@ export function TillClient({
                   Already handed over at {formatCairoTime(found.collectedAt)}{found.collectedBy ? ` by ${found.collectedBy}` : ''}
                 </p>
               )}
-              {found.status === 'CANCELLED' && <p className="mt-2 rounded bg-red-500/20 p-2 text-sm">Cancelled</p>}
+              {found.status === 'CANCELLED' && (
+                <p className="mt-2 rounded bg-red-500/20 p-2 text-sm">
+                  Cancelled{found.cancelReason ? ` — ${found.cancelReason}` : ''}
+                </p>
+              )}
               <ul className="my-3 space-y-1 text-lg">
                 {found.lines.map((line, i) => (
                   <li key={i}>
@@ -286,6 +304,11 @@ export function TillClient({
                     Print again
                   </button>
                 )}
+                {found.status !== 'CANCELLED' && (role === 'OWNER' || !found.collectedAt) && (
+                  <button type="button" disabled={busy} onClick={startVoid} className="rounded bg-red-600/80 px-4 py-3 font-semibold text-white">
+                    Void
+                  </button>
+                )}
               </div>
             </div>
           )}
@@ -302,6 +325,7 @@ export function TillClient({
             slug={slug}
             currency={currency}
             compact
+            canGift
             onPlaced={(order) => {
               setLastCounterOrder(order)
               loadRecent()

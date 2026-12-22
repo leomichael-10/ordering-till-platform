@@ -23,5 +23,13 @@ export default async function WaiterPage({ params }: { params: Promise<{ slug: s
   }
 
   const account = await prisma.account.findUniqueOrThrow({ where: { id: staff.accountId } })
-  return <WaiterClient slug={slug} displayName={staff.displayName} businessName={account.name} currency={account.currency} />
+  return (
+    <WaiterClient
+      slug={slug}
+      displayName={staff.displayName}
+      businessName={account.name}
+      currency={account.currency}
+      canGift={staff.role === 'OWNER'}
+    />
+  )
 }

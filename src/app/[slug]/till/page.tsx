@@ -23,5 +23,13 @@ export default async function TillPage({ params }: { params: Promise<{ slug: str
   }
 
   const account = await prisma.account.findUniqueOrThrow({ where: { id: staff.accountId } })
-  return <TillClient slug={slug} displayName={staff.displayName} businessName={account.name} currency={account.currency} />
+  return (
+    <TillClient
+      slug={slug}
+      displayName={staff.displayName}
+      businessName={account.name}
+      currency={account.currency}
+      role={staff.role}
+    />
+  )
 }

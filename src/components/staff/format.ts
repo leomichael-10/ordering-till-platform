@@ -20,6 +20,7 @@ export type StaffOrder = {
   version: number
   staffDiscount: boolean
   subtotalCents: number
+  giftCents: number
   discountCents: number
   totalCents: number
   note: string | null
@@ -30,6 +31,9 @@ export type StaffOrder = {
   printedAt: string | null
   collectedAt: string | null
   collectedBy: string | null
+  cancelledAt: string | null
+  cancelledBy: string | null
+  cancelReason: string | null
 }
 
 export function takenByLabel(order: StaffOrder): string {

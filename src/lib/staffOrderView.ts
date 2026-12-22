@@ -4,6 +4,7 @@ export const staffOrderInclude = {
   lines: { select: { nameSnapshot: true, unitPriceCents: true, qty: true, isGift: true } },
   createdBy: { select: { displayName: true, role: true } },
   collectedBy: { select: { displayName: true } },
+  cancelledBy: { select: { displayName: true } },
 } satisfies Prisma.OrderInclude
 
 export type StaffOrderRow = Prisma.OrderGetPayload<{ include: typeof staffOrderInclude }>
@@ -18,6 +19,7 @@ export function serializeStaffOrder(order: StaffOrderRow) {
     version: order.version,
     staffDiscount: order.staffDiscount,
     subtotalCents: order.subtotalCents,
+    giftCents: order.giftCents,
     discountCents: order.discountCents,
     totalCents: order.totalCents,
     note: order.note,
@@ -29,6 +31,9 @@ export function serializeStaffOrder(order: StaffOrderRow) {
     printedAt: order.printedAt,
     collectedAt: order.collectedAt,
     collectedBy: order.collectedBy?.displayName ?? null,
+    cancelledAt: order.cancelledAt,
+    cancelledBy: order.cancelledBy?.displayName ?? null,
+    cancelReason: order.cancelReason,
   }
 }
 

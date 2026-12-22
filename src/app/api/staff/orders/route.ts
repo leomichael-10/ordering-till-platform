@@ -49,11 +49,15 @@ export async function POST(request: Request) {
     )
   }
 
+  // A waiter can never gift a line, no matter what the request body claims; only a cashier or owner can.
+  const canGift = staff.role === 'OWNER' || staff.role === 'CASHIER'
+  const staffLines = canGift ? resolved.lines : resolved.lines.map(({ line, item }) => ({ line: { ...line, isGift: false }, item }))
+
   const result = await placeOrder({
     account,
     eventId: currentEvent.id,
     idempotencyKey,
-    lines: resolved.lines,
+    lines: staffLines,
     takenBy: { userId: staff.userId, staffDiscount: body.staffDiscount === true, discountPct: currentEvent.staffDiscountPct },
   })
   if (result.kind === 'not-found') {

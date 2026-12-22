@@ -72,7 +72,9 @@ export async function POST(request: Request, { params }: { params: Promise<{ slu
     )
   }
 
-  const result = await placeOrder({ account, eventId: currentEvent.id, idempotencyKey, lines: resolved.lines })
+  // A customer can never gift a line, no matter what the request body claims; only staff can.
+  const customerLines = resolved.lines.map(({ line, item }) => ({ line: { ...line, isGift: false }, item }))
+  const result = await placeOrder({ account, eventId: currentEvent.id, idempotencyKey, lines: customerLines })
   if (result.kind === 'not-found') {
     return NextResponse.json({ error: 'Not found' }, { status: 404 })
   }

@@ -11,6 +11,8 @@ import { GET as printQueue } from '../src/app/api/till/print-queue/route'
 import { POST as markPrinted } from '../src/app/api/till/orders/[id]/printed/route'
 import { POST as handOver } from '../src/app/api/till/orders/[id]/hand-over/route'
 import { POST as pay } from '../src/app/api/till/orders/[id]/pay/route'
+import { POST as voidOrder } from '../src/app/api/till/orders/[id]/void/route'
+import { GET as tillOrders } from '../src/app/api/till/orders/route'
 import { POST as customerOrder } from '../src/app/api/b/[slug]/orders/route'
 import { GET as adminOverview } from '../src/app/api/platform-admin/overview/route'
 import { POST as adminSignIn } from '../src/app/api/platform-admin/session/route'
@@ -121,6 +123,52 @@ describe('waiter orders', () => {
   })
 })
 
+describe('gifts', () => {
+  it('lets a cashier gift a line, excluding it from the total', async () => {
+    const item = await firstItem('choco')
+    const response = await createStaffOrder(
+      jsonRequest('/api/staff/orders', await cookieFor('choco', 'omar'), {
+        slug: 'choco', idempotencyKey: crypto.randomUUID(), lines: [{ menuItemId: item.id, qty: 2, isGift: true }],
+      })
+    )
+    const body = await response.json()
+    if (body.id) createdOrderIds.push(body.id)
+    expect(response.status).toBe(201)
+    expect(body.giftCents).toBe(item.priceCents * 2)
+    expect(body.totalCents).toBe(0)
+    expect(body.lines[0].isGift).toBe(true)
+  })
+
+  it('lets an owner gift a line too', async () => {
+    const item = await firstItem('choco')
+    const response = await createStaffOrder(
+      jsonRequest('/api/staff/orders', await cookieFor('choco', 'owner'), {
+        slug: 'choco', idempotencyKey: crypto.randomUUID(), lines: [{ menuItemId: item.id, qty: 1, isGift: true }],
+      })
+    )
+    const body = await response.json()
+    if (body.id) createdOrderIds.push(body.id)
+    expect(response.status).toBe(201)
+    expect(body.giftCents).toBe(item.priceCents)
+    expect(body.totalCents).toBe(0)
+  })
+
+  it('never lets a waiter gift a line, even when asked', async () => {
+    const item = await firstItem('choco')
+    const response = await createStaffOrder(
+      jsonRequest('/api/staff/orders', await cookieFor('choco', 'sara'), {
+        slug: 'choco', idempotencyKey: crypto.randomUUID(), lines: [{ menuItemId: item.id, qty: 2, isGift: true }],
+      })
+    )
+    const body = await response.json()
+    if (body.id) createdOrderIds.push(body.id)
+    expect(response.status).toBe(201)
+    expect(body.giftCents).toBe(0)
+    expect(body.totalCents).toBe(item.priceCents * 2)
+    expect(body.lines[0].isGift).toBe(false)
+  })
+})
+
 describe('the till', () => {
   it('does not let a waiter use the till', async () => {
     const response = await tillLookup(jsonRequest('/api/till/lookup?slug=choco&q=CH-0000', await cookieFor('choco', 'sara')))
@@ -208,6 +256,147 @@ describe('the till', () => {
     expect(again.status).toBe(409)
     const stored = await prisma.order.findUniqueOrThrow({ where: { id: order.id } })
     expect(stored.createdById).toBeNull()
+  })
+})
+
+describe('voiding an order', () => {
+  it('lets a cashier void a paid order before hand-over, recording who, when and why', async () => {
+    const { body } = await waiterOrder()
+    const response = await voidOrder(
+      jsonRequest(`/api/till/orders/${body.id}/void`, await cookieFor('choco', 'omar'), { slug: 'choco', version: body.version, reason: 'Wrong drink' }),
+      idParams(body.id)
+    )
+    expect(response.status).toBe(200)
+    const voided = await response.json()
+    expect(voided.status).toBe('CANCELLED')
+    expect(voided.cancelledBy).toBe('Omar')
+    expect(voided.cancelReason).toBe('Wrong drink')
+    const stored = await prisma.order.findUniqueOrThrow({ where: { id: body.id } })
+    expect(stored.cancelledAt).not.toBeNull()
+    expect(stored.version).toBe(body.version + 1)
+  })
+
+  it('refuses to void without a reason', async () => {
+    const { body } = await waiterOrder()
+    const response = await voidOrder(
+      jsonRequest(`/api/till/orders/${body.id}/void`, await cookieFor('choco', 'omar'), { slug: 'choco', version: body.version, reason: '   ' }),
+      idParams(body.id)
+    )
+    expect(response.status).toBe(400)
+  })
+
+  it('refuses a second void of an already-cancelled order', async () => {
+    const { body } = await waiterOrder()
+    const omar = await cookieFor('choco', 'omar')
+    const first = await voidOrder(jsonRequest(`/api/till/orders/${body.id}/void`, omar, { slug: 'choco', version: body.version, reason: 'Mistake' }), idParams(body.id))
+    expect(first.status).toBe(200)
+    const second = await voidOrder(jsonRequest(`/api/till/orders/${body.id}/void`, omar, { slug: 'choco', version: body.version, reason: 'Mistake again' }), idParams(body.id))
+    expect(second.status).toBe(409)
+  })
+
+  it('stops a cashier from voiding an order already handed over, but lets the owner', async () => {
+    const { body } = await waiterOrder()
+    const omar = await cookieFor('choco', 'omar')
+    const handed = await (await handOver(jsonRequest(`/api/till/orders/${body.id}/hand-over`, omar, { slug: 'choco' }), idParams(body.id))).json()
+
+    const cashierAttempt = await voidOrder(
+      jsonRequest(`/api/till/orders/${body.id}/void`, omar, { slug: 'choco', version: handed.version, reason: 'Too late' }),
+      idParams(body.id)
+    )
+    expect(cashierAttempt.status).toBe(409)
+    expect((await prisma.order.findUniqueOrThrow({ where: { id: body.id } })).status).toBe('PAID')
+
+    const ownerAttempt = await voidOrder(
+      jsonRequest(`/api/till/orders/${body.id}/void`, await cookieFor('choco', 'owner'), { slug: 'choco', version: handed.version, reason: 'Owner override' }),
+      idParams(body.id)
+    )
+    expect(ownerAttempt.status).toBe(200)
+    expect((await ownerAttempt.json()).status).toBe('CANCELLED')
+  })
+
+  it("returns 404 when voiding another business's order", async () => {
+    const { body } = await waiterOrder('morabba3-9', 'mona')
+    const response = await voidOrder(
+      jsonRequest(`/api/till/orders/${body.id}/void`, await cookieFor('choco', 'omar'), { slug: 'choco', version: body.version, reason: 'Not mine' }),
+      idParams(body.id)
+    )
+    expect(response.status).toBe(404)
+  })
+
+  it('does not let a waiter void an order', async () => {
+    const { body } = await waiterOrder()
+    const response = await voidOrder(
+      jsonRequest(`/api/till/orders/${body.id}/void`, await cookieFor('choco', 'sara'), { slug: 'choco', version: body.version, reason: 'Trying anyway' }),
+      idParams(body.id)
+    )
+    expect(response.status).toBe(403)
+  })
+})
+
+describe('the till order list', () => {
+  function randomCode() {
+    return `CH-${crypto.randomUUID().slice(0, 4).toUpperCase()}`
+  }
+
+  it('auto-cancels an unpaid self-order left 30 minutes with nobody ringing it up', async () => {
+    const choco = await prisma.account.findUniqueOrThrow({ where: { slug: 'choco' } })
+    const event = await prisma.event.findFirstOrThrow({ where: { accountId: choco.id, isCurrent: true } })
+    const stale = await prisma.order.create({
+      data: {
+        accountId: choco.id,
+        eventId: event.id,
+        token: crypto.randomUUID(),
+        code: randomCode(),
+        idempotencyKey: crypto.randomUUID(),
+        placedAt: new Date(Date.now() - 31 * 60 * 1000),
+      },
+    })
+    createdOrderIds.push(stale.id)
+
+    const response = await tillOrders(jsonRequest('/api/till/orders?slug=choco', await cookieFor('choco', 'omar')))
+    expect(response.status).toBe(200)
+
+    const after = await prisma.order.findUniqueOrThrow({ where: { id: stale.id } })
+    expect(after.status).toBe('CANCELLED')
+    expect(after.cancelledById).toBeNull()
+    expect(after.cancelledAt).not.toBeNull()
+    expect(after.version).toBe(stale.version + 1)
+  })
+
+  it('leaves a self-order placed less than 30 minutes ago alone', async () => {
+    const choco = await prisma.account.findUniqueOrThrow({ where: { slug: 'choco' } })
+    const event = await prisma.event.findFirstOrThrow({ where: { accountId: choco.id, isCurrent: true } })
+    const fresh = await prisma.order.create({
+      data: { accountId: choco.id, eventId: event.id, token: crypto.randomUUID(), code: randomCode(), idempotencyKey: crypto.randomUUID() },
+    })
+    createdOrderIds.push(fresh.id)
+
+    await tillOrders(jsonRequest('/api/till/orders?slug=choco', await cookieFor('choco', 'omar')))
+
+    expect((await prisma.order.findUniqueOrThrow({ where: { id: fresh.id } })).status).toBe('PLACED')
+  })
+
+  it('never auto-cancels a staff-taken order, however old', async () => {
+    const choco = await prisma.account.findUniqueOrThrow({ where: { slug: 'choco' } })
+    const event = await prisma.event.findFirstOrThrow({ where: { accountId: choco.id, isCurrent: true } })
+    const omarUser = await prisma.user.findFirstOrThrow({ where: { accountId: choco.id, username: 'omar' } })
+    const staffTaken = await prisma.order.create({
+      data: {
+        accountId: choco.id,
+        eventId: event.id,
+        token: crypto.randomUUID(),
+        code: randomCode(),
+        idempotencyKey: crypto.randomUUID(),
+        placedAt: new Date(Date.now() - 60 * 60 * 1000),
+        createdById: omarUser.id,
+        status: 'PAID',
+      },
+    })
+    createdOrderIds.push(staffTaken.id)
+
+    await tillOrders(jsonRequest('/api/till/orders?slug=choco', await cookieFor('choco', 'omar')))
+
+    expect((await prisma.order.findUniqueOrThrow({ where: { id: staffTaken.id } })).status).toBe('PAID')
   })
 })
 

@@ -3,7 +3,7 @@ import { prisma } from './prisma'
 import { computeTotals } from './totals'
 import { generateOrderToken, generateCodeSuffix } from './orderIdentity'
 
-export type CartLine = { menuItemId: string; qty: number }
+export type CartLine = { menuItemId: string; qty: number; isGift?: boolean }
 
 export function isValidCartLine(line: unknown): line is CartLine {
   return (
@@ -11,7 +11,8 @@ export function isValidCartLine(line: unknown): line is CartLine {
     typeof (line as { menuItemId?: unknown }).menuItemId === 'string' &&
     Number.isInteger((line as { qty?: unknown }).qty) &&
     (line as { qty: number }).qty >= 1 &&
-    (line as { qty: number }).qty <= 99
+    (line as { qty: number }).qty <= 99 &&
+    ((line as { isGift?: unknown }).isGift === undefined || typeof (line as { isGift?: unknown }).isGift === 'boolean')
   )
 }
 
@@ -71,7 +72,7 @@ export async function placeOrder(input: PlaceOrderInput): Promise<PlaceOrderResu
   const staffDiscount = takenBy?.staffDiscount ?? false
   const discountPct = staffDiscount ? (takenBy?.discountPct ?? 0) : 0
   const totals = computeTotals(
-    lines.map(({ line, item }) => ({ unitPriceCents: item.priceCents, qty: line.qty, isGift: false })),
+    lines.map(({ line, item }) => ({ unitPriceCents: item.priceCents, qty: line.qty, isGift: line.isGift === true })),
     staffDiscount,
     discountPct
   )
@@ -107,6 +108,7 @@ export async function placeOrder(input: PlaceOrderInput): Promise<PlaceOrderResu
             nameSnapshot: item.name,
             unitPriceCents: item.priceCents,
             qty: line.qty,
+            isGift: line.isGift === true,
           })),
         })
         return created
