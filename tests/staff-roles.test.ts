@@ -335,6 +335,50 @@ describe('offline orders are never refused (B5)', () => {
   })
 })
 
+describe('arrived-late orders do not print by themselves (B7)', () => {
+  it('stamps an order taken more than 2 minutes ago as arrivedLate; a live order is not', async () => {
+    const item = await firstItem('choco')
+    const takenAt = new Date(Date.now() - 5 * 60 * 1000).toISOString()
+    const late = await createStaffOrder(
+      jsonRequest('/api/staff/orders', await cookieFor('choco', 'sara'), {
+        slug: 'choco', idempotencyKey: crypto.randomUUID(), lines: [{ menuItemId: item.id, qty: 1 }], takenAt,
+      })
+    )
+    const lateBody = await late.json()
+    createdOrderIds.push(lateBody.id)
+    expect(lateBody.arrivedLate).toBe(true)
+
+    const live = await waiterOrder()
+    expect(live.body.arrivedLate).toBe(false)
+  })
+
+  it('excludes a late-arriving order from the auto-print queue, so the till can show it as Arrived late instead', async () => {
+    const item = await firstItem('choco')
+    const takenAt = new Date(Date.now() - 5 * 60 * 1000).toISOString()
+    const response = await createStaffOrder(
+      jsonRequest('/api/staff/orders', await cookieFor('choco', 'sara'), {
+        slug: 'choco', idempotencyKey: crypto.randomUUID(), lines: [{ menuItemId: item.id, qty: 1 }], takenAt,
+      })
+    )
+    const body = await response.json()
+    createdOrderIds.push(body.id)
+
+    const queue = await (await printQueue(jsonRequest('/api/till/print-queue?slug=choco', await cookieFor('choco', 'omar')))).json()
+    expect(queue.orders.map((o: { id: string }) => o.id)).not.toContain(body.id)
+  })
+
+  it('excludes an order already picked up from the auto-print queue, whether or not it arrived late', async () => {
+    const mine = await waiterOrder()
+    await collectOwnOrder(
+      jsonRequest(`/api/staff/orders/${mine.body.id}/collect`, await cookieFor('choco', 'sara'), { slug: 'choco', version: mine.body.version }),
+      idParams(mine.body.id)
+    )
+
+    const queue = await (await printQueue(jsonRequest('/api/till/print-queue?slug=choco', await cookieFor('choco', 'omar')))).json()
+    expect(queue.orders.map((o: { id: string }) => o.id)).not.toContain(mine.body.id)
+  })
+})
+
 describe('gifts', () => {
   it('lets a cashier gift a line, excluding it from the total', async () => {
     const item = await firstItem('choco')

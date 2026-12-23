@@ -27,6 +27,9 @@ export type StaffOrder = {
    *  offline for a while; null otherwise. A mismatch against totalCents is a price or
    *  availability drift while it was offline (B5) — never used for money itself. */
   offlineTotalCents: number | null
+  /** Reached the server more than 2 minutes after it was actually taken (B7) — the till shows
+   *  it as "Arrived late" (sound, Print / Already made) instead of auto-printing it. */
+  arrivedLate: boolean
   note: string | null
   lines: { nameSnapshot: string; unitPriceCents: number; qty: number; isGift: boolean }[]
   takenBy: { name: string; role: 'OWNER' | 'CASHIER' | 'WAITER' } | null

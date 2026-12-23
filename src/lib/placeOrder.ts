@@ -127,6 +127,9 @@ export async function placeOrder(input: PlaceOrderInput): Promise<PlaceOrderResu
   )
   const token = generateOrderToken()
   const now = new Date()
+  // Fixed once, here, at creation — never recomputed later, so an order already on screen
+  // doesn't flip into "late" out from under the till (B7).
+  const arrivedLate = takenAt !== undefined && now.getTime() - takenAt.getTime() > LATE_ARRIVAL_THRESHOLD_MS
   const wantsDeviceCode = typeof requestedCode === 'string' && requestedCode.startsWith(`${account.codePrefix}-`)
 
   for (let attempt = 0; attempt < 5; attempt++) {
@@ -151,6 +154,7 @@ export async function placeOrder(input: PlaceOrderInput): Promise<PlaceOrderResu
             discountCents: totals.discountCents,
             totalCents: totals.totalCents,
             offlineTotalCents: offlineTotalCents ?? null,
+            arrivedLate,
             placedAt: takenAt ?? now,
             ...(takenBy
               ? takenBy.immediatePay

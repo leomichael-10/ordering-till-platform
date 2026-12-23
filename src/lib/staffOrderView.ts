@@ -26,6 +26,9 @@ export function serializeStaffOrder(order: StaffOrderRow) {
     // offline for a while — null for an order that never did. Compare against totalCents to
     // flag a price or availability drift (B5); never used for money.
     offlineTotalCents: order.offlineTotalCents,
+    // True when this order reached the server more than 2 minutes after it was actually
+    // taken (B7) — the till shows it as "Arrived late" instead of auto-printing it.
+    arrivedLate: order.arrivedLate,
     note: order.note,
     lines: order.lines,
     // null createdBy means the customer ordered on their own phone.

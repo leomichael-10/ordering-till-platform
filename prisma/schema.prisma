@@ -133,6 +133,11 @@ model Order {
   // only so a mismatch against `totalCents` can be flagged as price or availability drift on an
   // order that sat offline for a while. Null for an order that was never queued offline.
   offlineTotalCents Int?
+  // True when this order reached the server more than 2 minutes after it was actually taken
+  // (placedAt), because it sat in an offline queue. The till never auto-prints one of these —
+  // it needs a staff decision (Print, or Already made) instead (B7). Fixed at creation time;
+  // never recomputed later.
+  arrivedLate       Boolean     @default(false)
   note              String?
   claimedById       String?
   paidById          String?

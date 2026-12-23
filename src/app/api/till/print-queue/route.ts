@@ -21,8 +21,10 @@ export async function GET(request: Request) {
       accountId,
       eventId: currentEvent.id,
       OR: [
-        { status: 'PAID', printedAt: null },
-        { status: 'PLACED', createdBy: { role: 'WAITER' }, printedAt: null },
+        // An order already picked up has nothing left for a ticket to say, and a late-arriving
+        // one needs a staff decision (Print or Already made) instead of printing itself (B7).
+        { status: 'PAID', printedAt: null, collectedAt: null, arrivedLate: false },
+        { status: 'PLACED', createdBy: { role: 'WAITER' }, printedAt: null, collectedAt: null, arrivedLate: false },
         { reprintReason: { not: null } },
       ],
     },

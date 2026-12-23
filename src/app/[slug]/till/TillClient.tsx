@@ -13,6 +13,28 @@ import { useOfflineSync } from '../../../lib/offline/useOfflineSync'
 const PRINT_POLL_MS = 3000
 const LIST_POLL_MS = 5000
 
+/** A short alert beep for an order that just arrived late (B7) — synthesized, so it needs no
+ *  audio file and still works with the till offline. Silently does nothing if the browser
+ *  blocks audio before any user interaction, or has no Web Audio API at all. */
+function playLateArrivalSound() {
+  try {
+    const AudioCtx = window.AudioContext ?? (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext
+    if (!AudioCtx) return
+    const ctx = new AudioCtx()
+    const oscillator = ctx.createOscillator()
+    const gain = ctx.createGain()
+    oscillator.frequency.value = 880
+    gain.gain.value = 0.2
+    oscillator.connect(gain)
+    gain.connect(ctx.destination)
+    oscillator.start()
+    oscillator.stop(ctx.currentTime + 0.3)
+    oscillator.onended = () => ctx.close()
+  } catch {
+    // No audio available — the visible "Arrived late" card still shows either way.
+  }
+}
+
 /**
  * The cashier's laptop. Three jobs on one screen:
  *  1. Scan the QR a customer shows (camera, USB scanner or typed code) and hand the order over.
@@ -38,6 +60,7 @@ export function TillClient({
   const [printQueue, setPrintQueue] = useState<StaffOrder[]>([])
   const [printing, setPrinting] = useState<StaffOrder | null>(null)
   const claimedRef = useRef(new Set<string>())
+  const seenLateArrivalsRef = useRef(new Set<string>())
 
   const [offline, setOffline] = useState(false)
   const offlineSync = useOfflineSync()
@@ -87,6 +110,26 @@ export function TillClient({
     return () => clearInterval(timer)
   }, [loadRecent])
 
+  // Claims the right to resolve one order's print job (a first print, or a reprint). Shared by
+  // the auto-print poller below and the Arrived-late buttons (B7): only the caller that gets
+  // print:true back should ever push it onto the print queue.
+  const claimPrintJob = useCallback(
+    async (orderId: string): Promise<boolean> => {
+      try {
+        const claim = await fetch(`/api/till/orders/${orderId}/printed`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ slug }),
+        })
+        if (!claim.ok) return false
+        return ((await claim.json()) as { print: boolean }).print
+      } catch {
+        return false
+      }
+    },
+    [slug]
+  )
+
   // --- Automatic printing -------------------------------------------------------------
   useEffect(() => {
     if (!printerOn) return
@@ -100,14 +143,7 @@ export function TillClient({
         for (const order of orders) {
           if (cancelled || claimedRef.current.has(order.id)) continue
           claimedRef.current.add(order.id)
-          const claim = await fetch(`/api/till/orders/${order.id}/printed`, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ slug }),
-          })
-          if (claim.ok && ((await claim.json()) as { print: boolean }).print) {
-            setPrintQueue((queue) => [...queue, order])
-          }
+          if (await claimPrintJob(order.id)) setPrintQueue((queue) => [...queue, order])
         }
       } catch {
         // Offline: the orders stay unprinted on the server and are picked up on the next poll.
@@ -120,7 +156,34 @@ export function TillClient({
       cancelled = true
       clearInterval(timer)
     }
-  }, [printerOn, slug])
+  }, [printerOn, slug, claimPrintJob])
+
+  // --- Arrived-late orders (B7): need a staff decision instead of auto-printing -------
+  const lateArrivals = recent.filter((o) => o.arrivedLate && !o.printedAt && !o.collectedAt && o.status !== 'CANCELLED')
+
+  useEffect(() => {
+    const unseen = lateArrivals.filter((o) => !seenLateArrivalsRef.current.has(o.id))
+    if (unseen.length === 0) return
+    for (const o of unseen) seenLateArrivalsRef.current.add(o.id)
+    playLateArrivalSound()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [lateArrivals.map((o) => o.id).join(',')])
+
+  async function printLateArrival(order: StaffOrder) {
+    if (claimedRef.current.has(order.id)) return
+    claimedRef.current.add(order.id)
+    if (await claimPrintJob(order.id)) setPrintQueue((queue) => [...queue, order])
+    else loadRecent()
+  }
+
+  async function dismissLateArrival(order: StaffOrder) {
+    // "Already made": claims the same print job so it never reappears, but no ticket prints —
+    // the drinks were already handled without one.
+    if (claimedRef.current.has(order.id)) return
+    claimedRef.current.add(order.id)
+    await claimPrintJob(order.id)
+    loadRecent()
+  }
 
   useEffect(() => {
     if (printing || printQueue.length === 0) return
@@ -249,6 +312,40 @@ export function TillClient({
         </div>
       </header>
       {offline && <p className="mb-3 rounded bg-amber-500/20 p-2 text-sm text-amber-200">Offline. Reconnecting…</p>}
+
+      {lateArrivals.length > 0 && (
+        <ul className="mb-4 space-y-2">
+          {lateArrivals.map((order) => (
+            <li key={order.id} className="rounded border-2 border-red-500 bg-red-950/40 p-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <p className="text-lg font-bold text-red-200">Arrived late — {order.code}</p>
+                  <p className="text-sm text-red-200/80">
+                    {takenByLabel(order)} · taken at {formatCairoTime(order.placedAt)} ·{' '}
+                    {order.lines.reduce((n, l) => n + l.qty, 0)} items
+                  </p>
+                </div>
+                <div className="flex gap-2">
+                  <button
+                    type="button"
+                    onClick={() => printLateArrival(order)}
+                    className="rounded bg-white px-3 py-2 text-sm font-semibold text-black"
+                  >
+                    Print
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => dismissLateArrival(order)}
+                    className="rounded bg-white/15 px-3 py-2 text-sm font-semibold text-white"
+                  >
+                    Already made
+                  </button>
+                </div>
+              </div>
+            </li>
+          ))}
+        </ul>
+      )}
 
       <div className="grid gap-6 lg:grid-cols-3">
         <section>
