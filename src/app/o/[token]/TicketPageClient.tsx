@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from 'react'
 import QRCode from 'qrcode'
+import { ticketPollingDone } from '../../../lib/ticket'
 
 type OrderStatus = 'PLACED' | 'CLAIMED' | 'PAID' | 'CANCELLED'
 
@@ -43,10 +44,11 @@ export function TicketPageClient({ token, initialOrder }: { token: string; initi
   const [cancelling, setCancelling] = useState(false)
   const [cancelError, setCancelError] = useState<string | null>(null)
   const canvasRef = useRef<HTMLCanvasElement>(null)
-  const statusRef = useRef<OrderStatus>(initialOrder.status)
+  // E1: keep checking after Paid, until the drinks are handed over or the order is cancelled.
+  const doneRef = useRef(ticketPollingDone(initialOrder))
 
   useEffect(() => {
-    if (statusRef.current === 'PAID' || statusRef.current === 'CANCELLED') return
+    if (doneRef.current) return
     let cancelled = false
 
     async function poll() {
@@ -55,7 +57,7 @@ export function TicketPageClient({ token, initialOrder }: { token: string; initi
         if (!response.ok) return
         const data: TicketOrder = await response.json()
         if (cancelled) return
-        statusRef.current = data.status
+        doneRef.current = ticketPollingDone(data)
         setOrder(data)
       } catch {
         // Offline poll: leave the last known data on screen and try again next tick.
@@ -63,7 +65,7 @@ export function TicketPageClient({ token, initialOrder }: { token: string; initi
     }
 
     const interval = setInterval(() => {
-      if (statusRef.current === 'PAID' || statusRef.current === 'CANCELLED') {
+      if (doneRef.current) {
         clearInterval(interval)
         return
       }
@@ -98,7 +100,7 @@ export function TicketPageClient({ token, initialOrder }: { token: string; initi
       const response = await fetch(`/api/orders/${token}/cancel`, { method: 'POST' })
       const body = await response.json()
       if (isTicketOrder(body)) {
-        statusRef.current = body.status
+        doneRef.current = ticketPollingDone(body)
         setOrder(body)
       } else {
         setCancelError('Could not cancel the order. Please try again.')
@@ -116,7 +118,9 @@ export function TicketPageClient({ token, initialOrder }: { token: string; initi
 
       <div className="mb-4 rounded bg-white p-4 text-center">
         <canvas ref={canvasRef} width={240} height={240} className="mx-auto" />
-        <p className="mt-2 text-2xl font-bold text-black">{order.code}</p>
+        <p className="mt-3 text-sm font-medium text-black/70">Show this to the cashier</p>
+        {/* As large as the QR: the cashier can type it if the camera cannot read the screen. */}
+        <p className="mx-auto w-[240px] break-all font-mono text-[3.25rem] font-black leading-tight tracking-wider text-black">{order.code}</p>
       </div>
 
       <p className="mb-4 rounded bg-black/5 p-3 text-center font-medium dark:bg-white/10">{order.collectedAt ? 'Collected — enjoy!' : STATUS_COPY[order.status]}</p>

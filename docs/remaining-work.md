@@ -95,7 +95,8 @@ Sign-out, `mustChangePassword` in the API, `/api/session/refresh`, rate limits, 
 
 ## Part E: Customer, signup and deployment
 
-- [ ] **E1. Ticket.** Keep polling after Paid until `collectedAt` is set or it is cancelled. Show the code as large as the QR, with "Show this to the cashier".
+- [x] **E1. Ticket.** Keep polling after Paid until `collectedAt` is set or it is cancelled. Show the code as large as the QR, with "Show this to the cashier".
+  Proof: tests/ticket.test.ts (`ticketPollingDone (E1)`); src/app/o/[token]/TicketPageClient.tsx (240px-wide code, "Show this to the cashier").
 - [ ] **E2. QR address.** One shared `ticketUrl()`. In the browser, use the current site's address first.
 - [ ] **E3. Menu.** Minus and plus on each drink, category pills for 2 or more categories, no "Other" heading when nothing has a category, refresh on focus, and "Your current order".
 - [ ] **E4. Cart.** Retry when the menu fails, a clear message when ordering is closed, and name the drinks that were removed or are sold out.
