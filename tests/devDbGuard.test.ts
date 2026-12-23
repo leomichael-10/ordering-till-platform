@@ -40,6 +40,28 @@ describe('assertDevDatabase', () => {
     expect(() => assertDevDatabase(envWith({ DIRECT_URL: undefined }))).toThrow()
   })
 
+  it('does not throw when both URLs point at a local test database', () => {
+    expect(() =>
+      assertDevDatabase(
+        envWith({
+          DATABASE_URL: 'postgresql://postgres:pw@localhost:54329/casheir_test',
+          DIRECT_URL: 'postgresql://postgres:pw@127.0.0.1:54329/casheir_test',
+        })
+      )
+    ).not.toThrow()
+  })
+
+  it('throws when only one URL is local and the other is a remote endpoint', () => {
+    expect(() =>
+      assertDevDatabase(
+        envWith({
+          DATABASE_URL: 'postgresql://postgres:pw@localhost:54329/casheir_test',
+          DIRECT_URL: 'postgresql://user:pw@ep-jolly-lab-beh3h3pg.c-9.us-east-2.aws.neon.tech/neondb',
+        })
+      )
+    ).toThrow(/DEV_DB_ENDPOINT/)
+  })
+
   it('never includes the password in its error message', () => {
     try {
       assertDevDatabase(
