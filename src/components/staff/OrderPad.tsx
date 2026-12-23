@@ -274,96 +274,111 @@ export function OrderPad({
   }
 
   const categories = Array.from(new Set(items.map((item) => item.category ?? 'Menu')))
+  const itemCount = lines.reduce((n, line) => n + line.qty, 0)
 
   return (
     <div>
-      {loadError && <p className="mb-3 rounded bg-red-950 p-2 text-sm text-red-200">{loadError}</p>}
+      {loadError && <p role="status" className="mb-3 rounded-xl bg-amber-100 p-3 text-base text-amber-950 dark:bg-amber-950 dark:text-amber-100">{loadError}</p>}
+      {items.length === 0 && !loadError && <p className="py-6 text-center text-base text-ink-soft">Loading the menu…</p>}
       {categories.map((category) => (
         <section key={category} className="mb-4">
-          <h3 className="mb-2 text-xs font-semibold uppercase tracking-wide text-white/50">{category}</h3>
-          <ul className={compact ? 'grid grid-cols-2 gap-2' : 'space-y-2'}>
+          {categories.length > 1 && <h3 className="mb-2 text-sm font-bold uppercase tracking-wide text-ink-soft" dir="auto">{category}</h3>}
+          <ul className={`grid grid-cols-2 gap-3 ${compact ? '' : 'lg:grid-cols-3'}`}>
             {items
               .filter((item) => (item.category ?? 'Menu') === category)
-              .map((item) => (
-                <li key={item.id} className={`rounded border border-white/15 p-2 ${item.available ? '' : 'opacity-40'}`}>
-                  <button
-                    type="button"
-                    disabled={!item.available}
-                    onClick={() => change(item.id, 1)}
-                    className="block w-full text-left"
-                  >
-                    <span className="block truncate font-medium" dir="auto">{item.name}</span>
-                    <span className="text-sm text-white/60">
-                      {item.available ? formatPrice(item.priceCents, currency) : 'Sold out'}
-                    </span>
-                  </button>
-                  {(cart[item.id]?.qty ?? 0) > 0 && (
-                    <div className="mt-2 flex items-center gap-2">
-                      <button type="button" onClick={() => change(item.id, -1)} className="h-9 w-9 rounded bg-white/15 text-lg" aria-label={`One less ${item.name}`}>
-                        −
-                      </button>
-                      <span className="w-6 text-center font-semibold">{cart[item.id].qty}</span>
-                      <button type="button" onClick={() => change(item.id, 1)} className="h-9 w-9 rounded bg-white/15 text-lg" aria-label={`One more ${item.name}`}>
-                        +
-                      </button>
-                      {canGift && (
-                        <span className="ml-auto flex items-center gap-1 text-xs">
-                          <button type="button" onClick={() => changeGift(item.id, -1)} className="h-9 w-9 rounded bg-white/15" aria-label={`One less gift ${item.name}`}>
-                            −
-                          </button>
-                          <span className={`min-w-14 text-center font-semibold ${cart[item.id].giftQty > 0 ? 'text-amber-400' : 'text-white/60'}`}>
-                            {cart[item.id].giftQty} gift
-                          </span>
-                          <button type="button" onClick={() => changeGift(item.id, 1)} className="h-9 w-9 rounded bg-white/15" aria-label={`One more gift ${item.name}`}>
-                            +
-                          </button>
+              .map((item) => {
+                const qty = cart[item.id]?.qty ?? 0
+                return (
+                  <li key={item.id} className={`flex flex-col rounded-2xl border bg-surface ${qty > 0 ? 'border-accent ring-2 ring-accent' : 'border-line'} ${item.available ? '' : 'opacity-50'}`}>
+                    <button
+                      type="button"
+                      disabled={!item.available}
+                      onClick={() => change(item.id, 1)}
+                      aria-label={item.available ? `Add ${item.name}, ${formatPrice(item.priceCents, currency)}` : `${item.name}, sold out`}
+                      className="relative flex min-h-24 w-full flex-col items-start justify-between gap-1 rounded-2xl p-3 text-left"
+                    >
+                      <span className="block break-words pr-8 text-base font-semibold leading-snug text-ink" dir="auto">{item.name}</span>
+                      <span className="text-base text-ink-soft">{item.available ? formatPrice(item.priceCents, currency) : 'Sold out'}</span>
+                      {qty > 0 && (
+                        <span aria-hidden="true" className="absolute right-2 top-2 flex h-8 min-w-8 items-center justify-center rounded-full bg-accent px-2 text-base font-bold text-accent-fg">
+                          {qty}
                         </span>
                       )}
-                    </div>
-                  )}
-                </li>
-              ))}
+                    </button>
+                    {qty > 0 && (
+                      <div className="flex items-center justify-between gap-1 border-t border-line px-2 py-1">
+                        <button type="button" onClick={() => change(item.id, -1)} className="h-12 w-12 rounded-full text-2xl font-semibold text-ink" aria-label={`One less ${item.name}`}>
+                          −
+                        </button>
+                        <span className="text-lg font-bold text-ink">{cart[item.id].qty}</span>
+                        <button type="button" onClick={() => change(item.id, 1)} className="h-12 w-12 rounded-full text-2xl font-semibold text-ink" aria-label={`One more ${item.name}`}>
+                          +
+                        </button>
+                      </div>
+                    )}
+                    {qty > 0 && canGift && (
+                      <div className="flex items-center justify-between gap-1 border-t border-line px-2 py-1 text-sm">
+                        <button type="button" onClick={() => changeGift(item.id, -1)} className="h-12 w-12 rounded-full text-xl text-ink" aria-label={`One less gift ${item.name}`}>
+                          −
+                        </button>
+                        <span className={`text-center font-semibold ${cart[item.id].giftQty > 0 ? 'text-accent-strong' : 'text-ink-soft'}`}>
+                          {cart[item.id].giftQty} gift
+                        </span>
+                        <button type="button" onClick={() => changeGift(item.id, 1)} className="h-12 w-12 rounded-full text-xl text-ink" aria-label={`One more gift ${item.name}`}>
+                          +
+                        </button>
+                      </div>
+                    )}
+                  </li>
+                )
+              })}
           </ul>
         </section>
       ))}
 
-      <label className="mb-3 flex items-center gap-2 text-sm">
-        <input type="checkbox" checked={staffDiscount} onChange={(e) => setStaffDiscount(e.target.checked)} />
-        Staff discount
-      </label>
-
-      {lines.length > 0 && (
-        <dl className="mb-3 grid grid-cols-2 gap-1 text-sm">
-          <dt>Subtotal</dt><dd className="text-right">{formatPrice(totals.subtotalCents, currency)}</dd>
-          {totals.giftCents > 0 && (<><dt>Gifts</dt><dd className="text-right">−{formatPrice(totals.giftCents, currency)}</dd></>)}
-          {totals.discountCents > 0 && (<><dt>Discount ({staffDiscountPct}%)</dt><dd className="text-right">−{formatPrice(totals.discountCents, currency)}</dd></>)}
-          <dt className="font-bold">Total</dt><dd className="text-right font-bold">{formatPrice(totals.totalCents, currency)}</dd>
-        </dl>
-      )}
-
       {removedNotice && (
-        <p role="status" className="mb-3 rounded bg-amber-900/50 p-2 text-sm text-amber-100">
+        <p role="status" className="mb-3 rounded-xl bg-amber-100 p-3 text-base text-amber-950 dark:bg-amber-950 dark:text-amber-100">
           {removedNotice}{' '}
-          <button type="button" onClick={() => setRemovedNotice(null)} className="underline">OK</button>
+          <button type="button" onClick={() => setRemovedNotice(null)} className="font-semibold underline">OK</button>
         </p>
       )}
 
+      <label className="mb-3 flex min-h-12 items-center gap-3 rounded-xl border border-line bg-surface px-3 text-base text-ink">
+        <input type="checkbox" checked={staffDiscount} onChange={(e) => setStaffDiscount(e.target.checked)} />
+        Staff discount{staffDiscountPct ? ` (${staffDiscountPct}%)` : ''}
+      </label>
+
       {immediatePay && lines.length > 0 && <ChangeCalculator totalCents={totals.totalCents} currency={currency} />}
 
-      {error && <p role="alert" className="mb-3 text-sm text-red-400">{error}</p>}
-
-      <button
-        type="button"
-        onClick={placeOrder}
-        disabled={lines.length === 0 || submitting}
-        className="w-full rounded bg-emerald-600 px-4 py-4 text-lg font-semibold text-white disabled:opacity-40"
-      >
-        {submitting
-          ? 'Saving…'
-          : lines.length === 0
-            ? 'Tap drinks to add them'
-            : `${immediatePay ? 'Cash taken' : 'Send order'} · ${formatPrice(totals.totalCents, currency)}`}
-      </button>
+      {/* F4: the total and one large button stay in reach while the menu scrolls. */}
+      <div className="sticky z-20 -mx-4 mt-2 border-t border-line bg-page/95 px-4 pb-3 pt-2 backdrop-blur" style={{ bottom: 'var(--sticky-bottom, 0px)' }}>
+        {(totals.giftCents > 0 || totals.discountCents > 0) && (
+          <dl className="mb-2 grid grid-cols-2 gap-x-2 text-sm text-ink-soft">
+            <dt>Subtotal</dt><dd className="text-right">{formatPrice(totals.subtotalCents, currency)}</dd>
+            {totals.giftCents > 0 && (<><dt>Gifts</dt><dd className="text-right">−{formatPrice(totals.giftCents, currency)}</dd></>)}
+            {totals.discountCents > 0 && (<><dt>Discount ({staffDiscountPct}%)</dt><dd className="text-right">−{formatPrice(totals.discountCents, currency)}</dd></>)}
+          </dl>
+        )}
+        {error && <p role="alert" className="mb-2 text-base font-semibold text-red-700 dark:text-red-400">{error}</p>}
+        <div className="flex items-center gap-3">
+          <p className="shrink-0 text-ink" aria-live="polite">
+            <span className="block text-sm text-ink-soft">{itemCount} {itemCount === 1 ? 'item' : 'items'}</span>
+            <span className="block text-2xl font-bold" data-testid="pad-total">{formatPrice(totals.totalCents, currency)}</span>
+          </p>
+          <button
+            type="button"
+            onClick={placeOrder}
+            disabled={lines.length === 0 || submitting}
+            className="min-h-14 flex-1 rounded-2xl bg-emerald-700 px-4 text-lg font-bold text-white disabled:opacity-40"
+          >
+            {submitting
+              ? 'Saving…'
+              : lines.length === 0
+                ? 'Tap drinks to add them'
+                : `${immediatePay ? 'Cash taken' : 'Send order'} · ${formatPrice(totals.totalCents, currency)}`}
+          </button>
+        </div>
+      </div>
     </div>
   )
 }

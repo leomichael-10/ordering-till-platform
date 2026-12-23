@@ -11,6 +11,11 @@ import { markQueuedOrderPickedUp } from '../../../lib/offline/queue'
 import { saveQueuedCollect } from '../../../lib/offline/collectQueue'
 import { useOfflineSync } from '../../../lib/offline/useOfflineSync'
 import { SessionExpiryGuard } from '../../../components/staff/SessionExpiryGuard'
+import { Tabs } from '../../../components/ui/Tabs'
+import { Badge } from '../../../components/ui/Badge'
+import { Skeleton } from '../../../components/ui/Skeleton'
+import { EmptyState } from '../../../components/ui/EmptyState'
+import type { BadgeTone } from '../../../components/ui/styles'
 
 type Progress = { day: string; ordersTaken: number; salesCents: number; owedOrders: number; owedCents: number }
 type Tab = 'new' | 'mine'
@@ -139,186 +144,172 @@ export function WaiterClient({
     refresh()
   }
 
+  const owed = pending.length + (orders ?? []).filter((o) => o.status === 'PLACED').length
+
   return (
-    <div className="mx-auto min-h-screen max-w-md bg-neutral-950 p-4 text-neutral-100">
+    <div
+      className="min-h-dvh bg-page text-ink"
+      style={{ '--sticky-bottom': 'calc(3.5rem + env(safe-area-inset-bottom))', paddingBottom: 'calc(4rem + env(safe-area-inset-bottom))' } as React.CSSProperties}
+    >
       <SessionExpiryGuard slug={slug} />
-      <header className="mb-4 flex items-start justify-between gap-3 border-b border-white/10 pb-3">
-        <div>
-          <p className="text-sm text-white/60" dir="auto">{businessName}</p>
-          <h1 className="text-lg font-semibold" dir="auto">{displayName}</h1>
-          {progress && (
-            <p className="mt-1 text-sm text-white/70">
-              Today: {progress.ordersTaken} {progress.ordersTaken === 1 ? 'order' : 'orders'} · {formatPrice(progress.salesCents, currency)}
-              {progress.owedOrders > 0 && <> · Owed {formatPrice(progress.owedCents, currency)}</>}
-            </p>
-          )}
+      <header className="border-b border-line bg-surface px-4 pb-3 pt-[max(0.75rem,env(safe-area-inset-top))]">
+        <div className="mx-auto flex max-w-2xl items-start justify-between gap-3">
+          <div className="min-w-0">
+            <p className="text-sm text-ink-soft" dir="auto">{businessName}</p>
+            <h1 className="text-xl font-bold" dir="auto">{displayName}</h1>
+            {progress && (
+              <p className="mt-1 text-sm text-ink-soft">
+                Today: {progress.ordersTaken} {progress.ordersTaken === 1 ? 'order' : 'orders'} · {formatPrice(progress.salesCents, currency)}
+                {progress.owedOrders > 0 && <> · Owed {formatPrice(progress.owedCents, currency)}</>}
+              </p>
+            )}
+          </div>
+          <SignOutButton slug={slug} className="min-h-12 shrink-0 rounded-xl px-3 text-base font-semibold text-ink-soft underline" />
         </div>
-        <div className="flex flex-col items-end gap-1">
+        <div className="mx-auto mt-2 max-w-2xl">
           <OfflineStatus status={offlineSync} />
-          <SignOutButton slug={slug} className="rounded px-3 py-2 text-sm text-white/60 underline" />
         </div>
       </header>
 
-      <FailedOrdersPanel
-        orders={pending.filter((order) => order.lastError)}
-        collects={pendingCollects.filter((c) => c.lastError)}
-        tillActions={offlineSync.pendingTillActions.filter((a) => a.lastError)}
-        currency={currency}
-        onRetry={refresh}
-      />
+      <main className="mx-auto max-w-2xl px-4 pt-4">
+        <FailedOrdersPanel
+          orders={pending.filter((order) => order.lastError)}
+          collects={pendingCollects.filter((c) => c.lastError)}
+          tillActions={offlineSync.pendingTillActions.filter((a) => a.lastError)}
+          currency={currency}
+          onRetry={refresh}
+        />
 
-      <div className="mb-4 flex gap-1 rounded bg-white/5 p-1">
-        <button
-          type="button"
-          onClick={() => setTab('new')}
-          className={`flex-1 rounded px-3 py-2 text-sm font-semibold ${tab === 'new' ? 'bg-white text-black' : 'text-white/70'}`}
-        >
-          New order
-        </button>
-        <button
-          type="button"
-          onClick={() => setTab('mine')}
-          className={`flex-1 rounded px-3 py-2 text-sm font-semibold ${tab === 'mine' ? 'bg-white text-black' : 'text-white/70'}`}
-        >
-          My orders
-        </button>
-      </div>
-
-      {tab === 'new' ? (
-        confirmed ? (
-          <div>
-            <p className="mb-3 text-center text-lg font-semibold">
-              {confirmed.code} · {confirmed.lines.reduce((n, l) => n + l.qty, 0)} items
-            </p>
-            <ul className="space-y-1 text-sm">
-              {confirmed.lines.map((line, i) => (
-                <li key={i} className="flex justify-between">
-                  <span>{line.qty}× <span dir="auto">{line.nameSnapshot}</span></span>
-                  <span>{formatPrice(line.unitPriceCents * line.qty, currency)}</span>
-                </li>
-              ))}
-            </ul>
-            {confirmed.giftCents > 0 && (
-              <p className="mt-1 flex justify-between text-sm text-amber-400">
-                <span>Gift</span>
-                <span>−{formatPrice(confirmed.giftCents, currency)}</span>
-              </p>
-            )}
-            {confirmed.discountCents > 0 && (
-              <p className="mt-1 flex justify-between text-sm text-white/60">
-                <span>Staff discount</span>
-                <span>−{formatPrice(confirmed.discountCents, currency)}</span>
-              </p>
-            )}
-            <p className="mt-2 flex justify-between text-xl font-semibold">
-              <span>{immediatePay ? 'Cash taken' : 'Total owed'}</span>
-              <span>{formatPrice(confirmed.totalCents, currency)}</span>
-            </p>
-            {!immediatePay && <p className="mt-2 text-sm text-white/60">Sent to the counter. Settle up with the cashier later.</p>}
-            <button
-              type="button"
-              onClick={() => setConfirmed(null)}
-              className="mt-6 w-full rounded bg-white px-4 py-4 text-lg font-semibold text-black"
-            >
-              New order
-            </button>
-          </div>
-        ) : (
-          <OrderPad
-            slug={slug}
-            currency={currency}
-            canGift={canGift}
-            immediatePay={immediatePay}
-            takenByUserId={userId}
-            onPlaced={(order) => {
-              setConfirmed(order)
-              loadProgress()
-              setOrders(null)
-            }}
-          />
-        )
-      ) : (
-        <div>
-          {ordersError && <p className="mb-3 rounded bg-red-950 p-2 text-sm text-red-200">{ordersError}</p>}
-          {cancelError && <p role="alert" className="mb-3 text-sm text-red-400">{cancelError}</p>}
-          {pickedUpError && <p role="alert" className="mb-3 text-sm text-red-400">{pickedUpError}</p>}
-
-          {pending.length > 0 && (
-            <ul className="mb-4 space-y-3">
-              {pending.map((queued) => (
-                <li key={queued.idempotencyKey} className="rounded border-2 border-amber-500 bg-amber-950/40 p-4">
-                  <p className="mb-3 text-center text-base font-bold text-amber-200">
-                    Not sent yet. Show this to the counter.
+        {tab === 'new' ? (
+          <>
+            {/* F4: no extra tap after sending: the result shows here and the pad is ready again. */}
+            {confirmed && (
+              <div role="status" className="mb-4 rounded-2xl border border-emerald-300 bg-emerald-50 p-3 text-emerald-950 dark:border-emerald-800 dark:bg-emerald-950 dark:text-emerald-100">
+                <div className="flex items-start justify-between gap-3">
+                  <p className="text-base font-semibold">
+                    {immediatePay ? 'Paid' : 'Sent'} {confirmed.code} · {confirmed.lines.reduce((n, l) => n + l.qty, 0)} items · {immediatePay ? 'Cash taken' : 'Total owed'}{' '}
+                    {formatPrice(confirmed.totalCents, currency)}
                   </p>
-                  <ul className="space-y-2">
-                    {queued.lines.map((line, i) => (
-                      <li key={i} className="flex justify-between text-2xl font-bold text-white">
-                        <span>{line.qty}× {line.nameSnapshot || 'Item'}</span>
-                      </li>
-                    ))}
-                  </ul>
-                  <button
-                    type="button"
-                    disabled={queued.pickedUpOffline === true}
-                    onClick={() => markQueuedPickedUp(queued.idempotencyKey)}
-                    className="mt-4 w-full rounded bg-white px-4 py-3 text-base font-semibold text-black disabled:opacity-60"
-                  >
-                    {queued.pickedUpOffline ? 'Picked up ✓ — will sync once sent' : 'Mark picked up'}
+                  <button type="button" onClick={() => setConfirmed(null)} aria-label="Hide this message" className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full text-xl">
+                    ×
                   </button>
-                </li>
-              ))}
-            </ul>
-          )}
+                </div>
+                <p className="mt-1 text-sm">
+                  {confirmed.lines.map((line, i) => (
+                    <span key={i}>
+                      {i > 0 ? ', ' : ''}
+                      {line.qty}× <span dir="auto">{line.nameSnapshot}</span>
+                      {line.isGift ? ' (gift)' : ''}
+                    </span>
+                  ))}
+                  {!immediatePay && ' — settle up with the cashier later.'}
+                </p>
+              </div>
+            )}
+            <OrderPad
+              slug={slug}
+              currency={currency}
+              canGift={canGift}
+              immediatePay={immediatePay}
+              takenByUserId={userId}
+              onPlaced={(order) => {
+                setConfirmed(order)
+                loadProgress()
+                setOrders(null)
+              }}
+            />
+          </>
+        ) : (
+          <div>
+            {ordersError && <p role="status" className="mb-3 rounded-xl bg-amber-100 p-3 text-base text-amber-950 dark:bg-amber-950 dark:text-amber-100">{ordersError}</p>}
+            {cancelError && <p role="alert" className="mb-3 text-base font-semibold text-red-700 dark:text-red-400">{cancelError}</p>}
+            {pickedUpError && <p role="alert" className="mb-3 text-base font-semibold text-red-700 dark:text-red-400">{pickedUpError}</p>}
 
-          {orders === null ? (
-            <p className="text-sm text-white/60">Loading…</p>
-          ) : orders.length === 0 && pending.length === 0 ? (
-            <p className="text-sm text-white/60">No orders yet today.</p>
-          ) : (
-            <ul className="space-y-2">
-              {orders.map((order) => {
-                const collectSending = pendingCollects.some((c) => c.orderId === order.id)
-                return (
-                  <li key={order.id} className="rounded border border-white/15 p-3">
-                    <div className="flex items-center justify-between">
-                      <span className="font-semibold">{order.code}</span>
-                      <span className="text-sm text-white/60">{formatCairoTime(order.placedAt)}</span>
-                    </div>
-                    <p className="mt-1 text-sm text-white/70">
-                      {order.lines.reduce((n, l) => n + l.qty, 0)} items · {formatPrice(order.totalCents, currency)}
-                    </p>
-                    <div className="mt-2 flex items-center justify-between gap-2">
-                      <span className={statusClassName(order)}>{statusLabel(order)}</span>
-                      <div className="flex gap-2">
-                        {order.status === 'PLACED' && !order.collectedAt && (
-                          <button
-                            type="button"
-                            disabled={cancellingId === order.id}
-                            onClick={() => cancelOrder(order)}
-                            className="rounded bg-red-900/60 px-3 py-1 text-xs font-semibold text-red-100 disabled:opacity-40"
-                          >
-                            {cancellingId === order.id ? 'Cancelling…' : 'Cancel'}
-                          </button>
-                        )}
-                        {order.status === 'PLACED' && !order.collectedAt && (
+            {pending.length > 0 && (
+              <ul className="mb-4 space-y-3">
+                {pending.map((queued) => (
+                  <li key={queued.idempotencyKey} className="rounded-2xl border-2 border-amber-500 bg-amber-50 p-4 text-amber-950 dark:bg-amber-950 dark:text-amber-50">
+                    <p className="mb-3 text-center text-base font-bold">Not sent yet. Show this to the counter.</p>
+                    <ul className="space-y-2">
+                      {queued.lines.map((line, i) => (
+                        <li key={i} className="text-2xl font-bold">
+                          {line.qty}× <span dir="auto">{line.nameSnapshot || 'Item'}</span>
+                        </li>
+                      ))}
+                    </ul>
+                    <button
+                      type="button"
+                      disabled={queued.pickedUpOffline === true}
+                      onClick={() => markQueuedPickedUp(queued.idempotencyKey)}
+                      className="mt-4 min-h-12 w-full rounded-xl bg-amber-900 px-4 text-base font-semibold text-white disabled:opacity-60"
+                    >
+                      {queued.pickedUpOffline ? 'Picked up ✓ — will sync once sent' : 'Mark picked up'}
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+
+            {orders === null ? (
+              <Skeleton lines={3} label="Loading your orders" />
+            ) : orders.length === 0 && pending.length === 0 ? (
+              <EmptyState title="No orders yet today">Orders you send show up here.</EmptyState>
+            ) : (
+              <ul className="space-y-3">
+                {orders.map((order) => {
+                  const collectSending = pendingCollects.some((c) => c.orderId === order.id)
+                  const open = order.status === 'PLACED' && !order.collectedAt
+                  return (
+                    <li key={order.id} className="rounded-2xl border border-line bg-surface p-4">
+                      <div className="flex items-center justify-between gap-3">
+                        <span className="font-mono text-lg font-bold">{order.code}</span>
+                        <span className="text-sm text-ink-soft">{formatCairoTime(order.placedAt)}</span>
+                      </div>
+                      <p className="mt-1 text-base text-ink-soft">
+                        {order.lines.reduce((n, l) => n + l.qty, 0)} items · {formatPrice(order.totalCents, currency)}
+                      </p>
+                      <div className="mt-2">
+                        <Badge tone={statusTone(order)}>{statusLabel(order)}</Badge>
+                      </div>
+                      {open && (
+                        <div className="mt-3 grid grid-cols-2 gap-2">
                           <button
                             type="button"
                             disabled={collectSending}
                             onClick={() => markOrderPickedUp(order)}
-                            className="rounded bg-white/15 px-3 py-1 text-xs font-semibold text-white disabled:opacity-60"
+                            className="min-h-12 rounded-xl bg-accent px-3 text-base font-semibold text-accent-fg disabled:opacity-60"
                           >
                             {collectSending ? 'Picked up…' : 'Mark picked up'}
                           </button>
-                        )}
-                      </div>
-                    </div>
-                  </li>
-                )
-              })}
-            </ul>
-          )}
-        </div>
-      )}
+                          <button
+                            type="button"
+                            disabled={cancellingId === order.id}
+                            onClick={() => cancelOrder(order)}
+                            className="min-h-12 rounded-xl border border-red-300 px-3 text-base font-semibold text-red-700 disabled:opacity-40 dark:border-red-800 dark:text-red-400"
+                          >
+                            {cancellingId === order.id ? 'Cancelling…' : 'Cancel'}
+                          </button>
+                        </div>
+                      )}
+                    </li>
+                  )
+                })}
+              </ul>
+            )}
+          </div>
+        )}
+      </main>
+
+      <Tabs
+        label="Waiter screens"
+        placement="bottom"
+        value={tab}
+        onChange={setTab}
+        items={[
+          { key: 'new', label: 'New order', icon: <span aria-hidden="true" className="text-xl leading-none">＋</span> },
+          { key: 'mine', label: 'My orders', icon: <span aria-hidden="true" className="text-xl leading-none">☰</span>, badge: owed || undefined },
+        ]}
+      />
     </div>
   )
 }
@@ -329,9 +320,8 @@ function statusLabel(order: StaffOrder): string {
   return order.collectedAt ? 'Picked up · owed' : 'Sent · owed'
 }
 
-function statusClassName(order: StaffOrder): string {
-  const base = 'rounded px-2 py-1 text-xs font-semibold'
-  if (order.status === 'CANCELLED') return `${base} bg-white/10 text-white/50`
-  if (order.status === 'PAID') return `${base} bg-emerald-900/50 text-emerald-200`
-  return `${base} bg-amber-900/50 text-amber-200`
+function statusTone(order: StaffOrder): BadgeTone {
+  if (order.status === 'CANCELLED') return 'neutral'
+  if (order.status === 'PAID') return 'success'
+  return 'warning'
 }

@@ -10,7 +10,7 @@ export function ChangeCalculator({ totalCents, currency }: { totalCents: number;
   const result = changeDue(totalCents, received)
   return (
     <div className="my-3 flex flex-wrap items-center gap-3">
-      <label className="flex items-center gap-2 text-sm">
+      <label className="flex items-center gap-2 text-base text-ink">
         Cash received
         <input
           inputMode="decimal"
@@ -18,11 +18,11 @@ export function ChangeCalculator({ totalCents, currency }: { totalCents: number;
           onChange={(e) => setReceived(e.target.value)}
           placeholder="optional"
           aria-label="Cash received"
-          className="w-28 rounded bg-white/10 px-3 py-2 text-base"
+          className="min-h-12 w-32 rounded-xl border border-line bg-surface px-3 text-base text-ink"
         />
       </label>
       {result && (
-        <span role="status" className={`text-lg font-bold ${result.kind === 'short' ? 'text-red-300' : 'text-emerald-300'}`}>
+        <span role="status" className={`text-lg font-bold ${result.kind === 'short' ? 'text-red-700 dark:text-red-300' : 'text-emerald-700 dark:text-emerald-300'}`}>
           {result.kind === 'short' ? `Short by ${formatPrice(result.cents, currency)}` : result.cents === 0 ? 'Exact' : `Change ${formatPrice(result.cents, currency)}`}
         </span>
       )}

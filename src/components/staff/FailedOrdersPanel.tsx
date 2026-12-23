@@ -29,6 +29,8 @@ export function FailedOrdersPanel({
   onRetry: () => void
 }) {
   const [copiedKey, setCopiedKey] = useState<string | null>(null)
+  // No clipboard (old browser, no permission): show the text to select by hand, never a prompt box.
+  const [showTextKey, setShowTextKey] = useState<string | null>(null)
 
   const items: FailedItem[] = [
     ...orders.map((order) => ({
@@ -59,32 +61,31 @@ export function FailedOrdersPanel({
       setCopiedKey(item.key)
       setTimeout(() => setCopiedKey((key) => (key === item.key ? null : key)), 2000)
     } catch {
-      window.prompt('Copy this:', item.copyText)
+      setShowTextKey(item.key)
     }
   }
 
   return (
-    <div className="mb-4 space-y-2 rounded border border-red-500/40 bg-red-500/10 p-3">
-      <div className="flex items-center justify-between">
-        <p className="text-sm font-semibold text-red-200">
+    <div role="alert" className="mb-4 space-y-2 rounded-2xl border border-red-300 bg-red-50 p-3 text-red-950 dark:border-red-800 dark:bg-red-950 dark:text-red-100">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <p className="text-base font-semibold">
           {items.length} {items.length === 1 ? 'thing was' : 'things were'} refused — not sent, saved on this device
         </p>
-        <button type="button" onClick={onRetry} className="rounded bg-red-500/30 px-2 py-1 text-xs font-semibold text-red-100">
+        <button type="button" onClick={onRetry} className="min-h-12 rounded-xl bg-red-700 px-4 text-base font-semibold text-white">
           Retry now
         </button>
       </div>
       <ul className="space-y-2">
         {items.map((item) => (
-          <li key={item.key} className="rounded bg-black/20 p-2 text-sm">
-            <p className="text-white/80">{item.description}</p>
-            <p className="text-red-300">{item.error}</p>
-            <button
-              type="button"
-              onClick={() => copy(item)}
-              className="mt-1 rounded bg-white/10 px-2 py-1 text-xs text-white/80"
-            >
+          <li key={item.key} className="rounded-xl bg-surface p-3 text-base text-ink">
+            <p dir="auto">{item.description}</p>
+            <p className="text-red-700 dark:text-red-300">{item.error}</p>
+            <button type="button" onClick={() => copy(item)} className="mt-2 min-h-12 rounded-xl border border-line px-4 text-base font-semibold">
               {copiedKey === item.key ? 'Copied' : 'Copy details'}
             </button>
+            {showTextKey === item.key && (
+              <textarea readOnly aria-label="Details to copy" value={item.copyText} rows={4} className="mt-2 w-full rounded-xl border border-line bg-page p-2 text-base" onFocus={(e) => e.currentTarget.select()} />
+            )}
           </li>
         ))}
       </ul>

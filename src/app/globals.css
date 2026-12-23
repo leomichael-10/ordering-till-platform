@@ -1,5 +1,15 @@
 @import "tailwindcss";
 
+/* dark: follows the phone's setting, and is always on inside .theme-dark (the cashier, F5). */
+@custom-variant dark {
+  @media (prefers-color-scheme: dark) {
+    @slot;
+  }
+  &:where(.theme-dark, .theme-dark *) {
+    @slot;
+  }
+}
+
 /* Warm, clean café palette (F1). Every text colour here meets WCAG AA on its background. */
 :root {
   --page: #fbf7f2;

@@ -17,8 +17,8 @@ test('the menu refreshes within 30 seconds, keeps the cart and names a drink tha
   const account = await db.account.findUniqueOrThrow({ where: { slug: 'choco' } })
   const [keep, soldOut] = await db.menuItem.findMany({ where: { accountId: account.id, available: true, archived: false }, orderBy: { sortOrder: 'asc' }, take: 2 })
   await signIn(page, WAITER)
-  await page.getByRole('button', { name: new RegExp(`^${escape(keep.name)}`) }).click()
-  await page.getByRole('button', { name: new RegExp(`^${escape(soldOut.name)}`) }).click()
+  await page.getByRole('button', { name: new RegExp(`^Add ${escape(keep.name)},`) }).click()
+  await page.getByRole('button', { name: new RegExp(`^Add ${escape(soldOut.name)},`) }).click()
   await expect(page.getByRole('button', { name: /^Send order/ })).toContainText(formatPrice(keep.priceCents + soldOut.priceCents, 'EGP'))
 
   try {
