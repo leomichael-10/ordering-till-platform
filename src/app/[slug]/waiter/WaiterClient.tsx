@@ -1,9 +1,11 @@
 'use client'
 
 import { useCallback, useEffect, useState } from 'react'
+import { OfflineStatus } from '../../../components/staff/OfflineStatus'
 import { OrderPad } from '../../../components/staff/OrderPad'
 import { SignOutButton } from '../../../components/staff/SignOutButton'
 import { formatCairoTime, formatPrice, type StaffOrder } from '../../../components/staff/format'
+import { loadSnapshot, saveSnapshot } from '../../../lib/offline/snapshot'
 
 type Progress = { day: string; ordersTaken: number; salesCents: number; owedOrders: number; owedCents: number }
 type Tab = 'new' | 'mine'
@@ -48,14 +50,22 @@ export function WaiterClient({
   }, [slug])
 
   const loadOrders = useCallback(async () => {
+    const snapshotKey = `my-orders:${slug}`
     try {
       const response = await fetch(`/api/staff/me/orders?slug=${encodeURIComponent(slug)}`)
       if (!response.ok) throw new Error()
       const body = (await response.json()) as { orders: StaffOrder[] }
       setOrders(body.orders)
       setOrdersError(null)
+      await saveSnapshot(snapshotKey, body.orders)
     } catch {
-      setOrdersError('Could not load your orders. Check the connection.')
+      const snapshot = await loadSnapshot<StaffOrder[]>(snapshotKey)
+      if (snapshot) {
+        setOrders(snapshot.data)
+        setOrdersError(`Offline — showing orders saved at ${new Date(snapshot.savedAt).toLocaleTimeString()}.`)
+      } else {
+        setOrdersError('Could not load your orders. Check the connection.')
+      }
     }
   }, [slug])
 
@@ -106,7 +116,10 @@ export function WaiterClient({
             </p>
           )}
         </div>
-        <SignOutButton slug={slug} className="rounded px-3 py-2 text-sm text-white/60 underline" />
+        <div className="flex flex-col items-end gap-1">
+          <OfflineStatus />
+          <SignOutButton slug={slug} className="rounded px-3 py-2 text-sm text-white/60 underline" />
+        </div>
       </header>
 
       <div className="mb-4 flex gap-1 rounded bg-white/5 p-1">

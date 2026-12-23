@@ -1,0 +1,53 @@
+// Every waiter and cashier order is written here before it is ever sent to the server, and
+// removed only once the server has confirmed it. Nothing here assumes a browser is present:
+// callers outside one (SSR, tests) get safe no-ops instead of a thrown ReferenceError.
+
+import { hasIndexedDb, STORES, withStore } from './db'
+
+export type QueuedStaffOrder = {
+  idempotencyKey: string
+  slug: string
+  lines: { menuItemId: string; qty: number; isGift: boolean }[]
+  staffDiscount: boolean
+  /** ISO timestamp the order was first queued on this device; sync sends oldest first. */
+  queuedAt: string
+  /** Set when the server has definitely rejected this order (not a connectivity problem). It
+   *  stays queued and visible rather than being dropped silently; staff can see why and act. */
+  lastError?: string
+}
+
+export async function saveQueuedOrder(order: QueuedStaffOrder): Promise<void> {
+  if (!hasIndexedDb()) return
+  await withStore(STORES.pendingOrders, 'readwrite', (store) => store.put(order))
+}
+
+export async function removeQueuedOrder(idempotencyKey: string): Promise<void> {
+  if (!hasIndexedDb()) return
+  await withStore(STORES.pendingOrders, 'readwrite', (store) => store.delete(idempotencyKey))
+}
+
+export async function markQueuedOrderFailed(idempotencyKey: string, error: string): Promise<void> {
+  if (!hasIndexedDb()) return
+  const existing = await withStore<QueuedStaffOrder | undefined>(STORES.pendingOrders, 'readonly', (store) =>
+    store.get(idempotencyKey)
+  )
+  if (!existing) return
+  await withStore(STORES.pendingOrders, 'readwrite', (store) => store.put({ ...existing, lastError: error }))
+}
+
+export async function listQueuedOrders(): Promise<QueuedStaffOrder[]> {
+  if (!hasIndexedDb()) return []
+  const orders = await withStore<QueuedStaffOrder[]>(STORES.pendingOrders, 'readonly', (store) => store.getAll())
+  return [...orders].sort((a, b) => a.queuedAt.localeCompare(b.queuedAt))
+}
+
+/** Asks the browser not to evict this device's queued orders under storage pressure. */
+export async function requestPersistentStorage(): Promise<boolean> {
+  const storage = (globalThis as { navigator?: { storage?: StorageManager } }).navigator?.storage
+  if (!storage?.persist) return false
+  try {
+    return await storage.persist()
+  } catch {
+    return false
+  }
+}

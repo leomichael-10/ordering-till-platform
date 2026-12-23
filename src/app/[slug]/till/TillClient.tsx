@@ -4,8 +4,10 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { OrderPad } from '../../../components/staff/OrderPad'
 import { PrintTicket } from '../../../components/staff/PrintTicket'
 import { QrScanner } from '../../../components/staff/QrScanner'
+import { OfflineStatus } from '../../../components/staff/OfflineStatus'
 import { SignOutButton } from '../../../components/staff/SignOutButton'
 import { formatCairoTime, formatPrice, takenByLabel, type StaffOrder } from '../../../components/staff/format'
+import { loadSnapshot, saveSnapshot } from '../../../lib/offline/snapshot'
 
 const PRINT_POLL_MS = 3000
 const LIST_POLL_MS = 5000
@@ -58,6 +60,7 @@ export function TillClient({
 
   // --- Recent orders list -------------------------------------------------------------
   const loadRecent = useCallback(async () => {
+    const snapshotKey = `till-recent:${slug}`
     try {
       const response = await fetch(`/api/till/orders?slug=${encodeURIComponent(slug)}`)
       if (response.status === 401) {
@@ -65,10 +68,14 @@ export function TillClient({
         return
       }
       if (!response.ok) throw new Error()
-      setRecent(((await response.json()) as { orders: StaffOrder[] }).orders)
+      const orders = ((await response.json()) as { orders: StaffOrder[] }).orders
+      setRecent(orders)
       setOffline(false)
+      await saveSnapshot(snapshotKey, orders)
     } catch {
       setOffline(true)
+      const snapshot = await loadSnapshot<StaffOrder[]>(snapshotKey)
+      if (snapshot) setRecent(snapshot.data)
     }
   }, [slug])
 
@@ -226,6 +233,7 @@ export function TillClient({
         <div>
           <h1 className="text-lg font-semibold">{businessName} · Till</h1>
           <p className="text-sm text-white/60">Signed in as {displayName}</p>
+          <OfflineStatus className="text-xs text-white/40" />
         </div>
         <div className="flex items-center gap-2">
           <button

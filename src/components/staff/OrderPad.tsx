@@ -2,6 +2,8 @@
 
 import { useEffect, useMemo, useState } from 'react'
 import { formatPrice, type StaffOrder } from './format'
+import { removeQueuedOrder, requestPersistentStorage, saveQueuedOrder } from '../../lib/offline/queue'
+import { loadSnapshot, saveSnapshot } from '../../lib/offline/snapshot'
 
 type MenuItem = { id: string; name: string; category: string | null; priceCents: number; available: boolean }
 
@@ -39,14 +41,22 @@ export function OrderPad({
   const [idempotencyKey, setIdempotencyKey] = useState(() => crypto.randomUUID())
 
   async function loadMenu() {
+    const snapshotKey = `menu:${slug}`
     try {
       const response = await fetch(`/api/b/${slug}/menu`)
       if (!response.ok) throw new Error()
       const body = (await response.json()) as { items: MenuItem[] }
       setItems(body.items)
       setLoadError(null)
+      await saveSnapshot(snapshotKey, body.items)
     } catch {
-      setLoadError('Could not load the menu. Check the connection.')
+      const snapshot = await loadSnapshot<MenuItem[]>(snapshotKey)
+      if (snapshot) {
+        setItems(snapshot.data)
+        setLoadError(`Offline — showing the menu saved at ${new Date(snapshot.savedAt).toLocaleTimeString()}.`)
+      } else {
+        setLoadError('Could not load the menu. Check the connection.')
+      }
     }
   }
 
@@ -54,6 +64,11 @@ export function OrderPad({
     loadMenu()
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [slug])
+
+  // So a dropped connection mid-shift never costs the device its ability to keep the queue.
+  useEffect(() => {
+    requestPersistentStorage()
+  }, [])
 
   const lines = useMemo(
     () =>
@@ -89,6 +104,8 @@ export function OrderPad({
     if (lines.length === 0 || submitting) return
     setSubmitting(true)
     setError(null)
+    // Saved on the device before anything is sent, so a dropped connection never loses it.
+    await saveQueuedOrder({ idempotencyKey, slug, lines, staffDiscount, queuedAt: new Date().toISOString() })
     try {
       const response = await fetch('/api/staff/orders', {
         method: 'POST',
@@ -96,6 +113,7 @@ export function OrderPad({
         body: JSON.stringify({ slug, idempotencyKey, lines, staffDiscount }),
       })
       const body = await response.json()
+      await removeQueuedOrder(idempotencyKey)
       if (response.status === 201) {
         setCart({})
         setStaffDiscount(false)
@@ -106,7 +124,9 @@ export function OrderPad({
         if (response.status === 409) loadMenu()
       }
     } catch {
-      setError('No connection. The order was not saved yet. Try again.')
+      // The request never reached the server: leave it queued. Part B3's sync engine sends
+      // it automatically once the connection returns — it is not lost.
+      setError('No connection. The order is saved on this phone and will send automatically.')
     } finally {
       setSubmitting(false)
     }
