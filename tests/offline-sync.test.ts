@@ -530,6 +530,23 @@ describe('sendQueuedTillActions', () => {
     expect(sentBody.tappedByUserId).toBe('user-omar')
   })
 
+  it('resends the total the cashier saw with a queued pay, so the server never charges a different amount (C6)', async () => {
+    const a = tillAction({ action: 'pay', expectedTotalCents: 4500 })
+    await saveQueuedTillAction(a)
+    let sentBody: Record<string, unknown> = {}
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (_url: string, init: { body: string }) => {
+        sentBody = JSON.parse(init.body)
+        return jsonResponse(200, { id: 'x' })
+      })
+    )
+
+    await sendQueuedTillActions()
+
+    expect(sentBody.expectedTotalCents).toBe(4500)
+  })
+
   it('self-heals a pay stuck on a stale version left by a sibling hand-over for the same order, instead of losing the payment (B8 review point 3)', async () => {
     const a = tillAction({ action: 'pay', version: 3, expectedTotalCents: 4500 })
     await saveQueuedTillAction(a)

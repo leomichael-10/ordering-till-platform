@@ -265,7 +265,12 @@ export function TillClient({
       const response = await fetch(`/api/till/orders/${orderId}/${path}`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ slug, version, ...(queueable ? { tappedByUserId: userId } : {}), ...extra }),
+        body: JSON.stringify({
+          slug, version,
+          ...(queueable ? { tappedByUserId: userId } : {}),
+          ...(path === 'pay' ? { expectedTotalCents: found.totalCents } : {}),
+          ...extra,
+        }),
       })
       const body = await response.json()
       if (response.ok) {
@@ -482,7 +487,12 @@ export function TillClient({
                   </li>
                 ))}
               </ul>
-              <p className="mb-3 font-semibold">
+              <dl className="mb-1 grid max-w-xs grid-cols-2 gap-1 text-sm text-white/70">
+                <dt>Subtotal</dt><dd className="text-right">{formatPrice(found.subtotalCents, currency)}</dd>
+                {found.giftCents > 0 && (<><dt>Gifts</dt><dd className="text-right">−{formatPrice(found.giftCents, currency)}</dd></>)}
+                {found.discountCents > 0 && (<><dt>Discount</dt><dd className="text-right">−{formatPrice(found.discountCents, currency)}</dd></>)}
+              </dl>
+              <p className="mb-3 text-xl font-bold">
                 {formatPrice(found.totalCents, currency)} · {found.status === 'PAID' ? 'paid' : 'not paid yet'}
               </p>
               <div className="flex flex-wrap gap-2">

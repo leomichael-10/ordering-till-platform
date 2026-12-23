@@ -61,14 +61,15 @@ export function OrderPad({
   async function loadMenu() {
     const snapshotKey = `menu:${slug}`
     try {
-      const response = await fetch(`/api/b/${slug}/menu`)
-      if (!response.ok) throw new Error()
-      const body = (await response.json()) as {
-        items: MenuItem[]
-        eventId: string | null
-        codePrefix: string
-        staffDiscountPct: number
-      }
+      const [response, pricingResponse] = await Promise.all([
+        fetch(`/api/b/${slug}/menu`),
+        fetch(`/api/staff/pricing?slug=${encodeURIComponent(slug)}`),
+      ])
+      if (!response.ok || !pricingResponse.ok) throw new Error()
+      const menu = (await response.json()) as { items: MenuItem[]; eventId: string | null; codePrefix: string }
+      // The discount % is staff-only, so it comes from its own endpoint (C6).
+      const { staffDiscountPct } = (await pricingResponse.json()) as { staffDiscountPct: number }
+      const body = { ...menu, staffDiscountPct }
       setItems(body.items)
       setEventId(body.eventId)
       setCodePrefix(body.codePrefix)
@@ -113,12 +114,12 @@ export function OrderPad({
         .map(([menuItemId, line]) => ({ menuItemId, qty: line.qty, isGift: canGift && line.isGift })),
     [cart, canGift]
   )
-  const giftCents = lines.reduce(
-    (sum, line) => sum + (line.isGift ? (items.find((i) => i.id === line.menuItemId)?.priceCents ?? 0) * line.qty : 0),
-    0
+  // The exact cash, from the same computeTotals() the server uses (C6) — never "before discount".
+  const totals = computeTotals(
+    lines.map((line) => ({ unitPriceCents: items.find((i) => i.id === line.menuItemId)?.priceCents ?? 0, qty: line.qty, isGift: line.isGift })),
+    staffDiscount,
+    staffDiscount ? staffDiscountPct : 0
   )
-  const subtotal =
-    lines.reduce((sum, line) => sum + (items.find((i) => i.id === line.menuItemId)?.priceCents ?? 0) * line.qty, 0) - giftCents
 
   function change(itemId: string, delta: number) {
     setCart((current) => {
@@ -148,17 +149,12 @@ export function OrderPad({
       return { ...line, nameSnapshot: item?.name ?? '', unitPriceCents: item?.priceCents ?? 0 }
     })
 
-    // A counter order prints on this laptop at once, from the device's own numbers, with no
-    // need to wait for the server or another till's poll — online or off (B8).
+    // A counter order prints on this laptop without waiting for another till's poll (B8): from
+    // the server's answer when it accepts the order, or from the device's own numbers at once
+    // if the connection fails. Never for an order the server refused (C6: nothing was saved).
     const printingLocally = immediatePay && Boolean(onLocalTicketReady) && codePrefix !== null
     const requestedCode = printingLocally ? `${codePrefix}-${generateDeviceCode()}` : undefined
-    if (printingLocally && requestedCode) {
-      const totals = computeTotals(
-        lines.map((line) => ({ unitPriceCents: items.find((i) => i.id === line.menuItemId)?.priceCents ?? 0, qty: line.qty, isGift: line.isGift })),
-        staffDiscount,
-        staffDiscountPct
-      )
-      onLocalTicketReady?.({
+    const localTicket: StaffOrder | null = printingLocally && requestedCode ? {
         id: `local-${idempotencyKey}`,
         token: '',
         code: requestedCode,
@@ -182,8 +178,7 @@ export function OrderPad({
         cancelledAt: null,
         cancelledBy: null,
         cancelReason: null,
-      })
-    }
+      } : null
 
     // Saved on the device before anything is sent, so a dropped connection never loses it.
     // Its result is checked below: if this did NOT actually persist (no IndexedDB, or the
@@ -191,17 +186,18 @@ export function OrderPad({
     // unless the live request right below succeeds on its own (B8 review point 7).
     const savedLocally = await saveQueuedOrder({
       idempotencyKey, slug, lines: linesWithNames, staffDiscount, queuedAt: takenAt,
-      eventId: eventId ?? undefined, offlineTotalCents: subtotal,
+      eventId: eventId ?? undefined, offlineTotalCents: totals.totalCents,
       ...(requestedCode ? { requestedCode, printedLocally: true } : {}),
       ...(takenByUserId ? { takenByUserId } : {}),
     })
     try {
       const response = await fetch('/api/staff/orders', {
         method: 'POST',
+        signal: AbortSignal.timeout(8000),
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           slug, idempotencyKey, lines, staffDiscount, takenAt,
-          ...(eventId ? { eventId } : {}), offlineTotalCents: subtotal,
+          ...(eventId ? { eventId } : {}), offlineTotalCents: totals.totalCents, expectedTotalCents: totals.totalCents,
           ...(requestedCode ? { requestedCode } : {}),
           ...(takenByUserId ? { takenByUserId } : {}),
         }),
@@ -213,6 +209,7 @@ export function OrderPad({
         setStaffDiscount(false)
         setIdempotencyKey(crypto.randomUUID())
         onPlaced(body as StaffOrder)
+        if (localTicket) onLocalTicketReady?.(body as StaffOrder)
         if (requestedCode) {
           // Already printed above, from this device's own numbers — silently claim the print
           // job so the normal auto-print queue (this laptop or another) never prints it again.
@@ -223,7 +220,11 @@ export function OrderPad({
           }).catch(() => {})
         }
       } else {
-        setError(body.error ?? 'Could not place the order')
+        setError(
+          typeof body.totalCents === 'number'
+            ? `The total is now ${formatPrice(body.totalCents, currency)}. Nothing was saved — check it and tap again.`
+            : (body.error ?? 'Could not place the order')
+        )
         if (response.status === 409) loadMenu()
       }
     } catch {
@@ -234,6 +235,7 @@ export function OrderPad({
         setError('Could not save this order on this device. Check the connection and try again — nothing was sent.')
         return
       }
+      if (localTicket) onLocalTicketReady?.(localTicket)
       // The request never reached the server, but it IS safely on this device: Part B3's sync
       // engine sends it automatically once the connection returns — it is not lost. If this
       // was a counter order, it already printed above regardless (B8), and sync will silently
@@ -306,8 +308,13 @@ export function OrderPad({
         Staff discount
       </label>
 
-      {giftCents > 0 && (
-        <p className="mb-3 text-sm text-amber-400">Gift: {formatPrice(giftCents, currency)} off</p>
+      {lines.length > 0 && (
+        <dl className="mb-3 grid grid-cols-2 gap-1 text-sm">
+          <dt>Subtotal</dt><dd className="text-right">{formatPrice(totals.subtotalCents, currency)}</dd>
+          {totals.giftCents > 0 && (<><dt>Gifts</dt><dd className="text-right">−{formatPrice(totals.giftCents, currency)}</dd></>)}
+          {totals.discountCents > 0 && (<><dt>Discount ({staffDiscountPct}%)</dt><dd className="text-right">−{formatPrice(totals.discountCents, currency)}</dd></>)}
+          <dt className="font-bold">Total</dt><dd className="text-right font-bold">{formatPrice(totals.totalCents, currency)}</dd>
+        </dl>
       )}
 
       {error && <p role="alert" className="mb-3 text-sm text-red-400">{error}</p>}
@@ -322,7 +329,7 @@ export function OrderPad({
           ? 'Saving…'
           : lines.length === 0
             ? 'Tap drinks to add them'
-            : `${immediatePay ? 'Cash taken' : 'Send order'} · ${formatPrice(subtotal, currency)}${staffDiscount ? ' before discount' : ''}`}
+            : `${immediatePay ? 'Cash taken' : 'Send order'} · ${formatPrice(totals.totalCents, currency)}`}
       </button>
     </div>
   )

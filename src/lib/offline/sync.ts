@@ -226,6 +226,7 @@ export async function sendQueuedTillActions(): Promise<TillActionSyncOutcome> {
           slug: action.slug,
           version: action.version,
           ...(action.tappedByUserId ? { tappedByUserId: action.tappedByUserId } : {}),
+          ...(action.action === 'pay' && action.expectedTotalCents !== undefined ? { expectedTotalCents: action.expectedTotalCents } : {}),
         }),
       })
     } catch {

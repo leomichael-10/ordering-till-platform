@@ -12,6 +12,7 @@ import {
   MAX_TAKEN_AT_PAST_MS,
 } from '../../../../lib/placeOrder'
 import { serializeStaffOrder, staffOrderInclude } from '../../../../lib/staffOrderView'
+import { computeTotals } from '../../../../lib/totals'
 
 /**
  * A waiter (at a table) or a cashier/owner (at the counter) takes an order. A counter order is
@@ -41,6 +42,9 @@ export async function POST(request: Request) {
      *  rather than silently sent under their name — it is sent once the original person signs
      *  back in. Omitted by any caller that isn't the staff order pad (nothing to check then). */
     takenByUserId?: unknown
+    /** The final total shown to staff when they tapped, sent only by a live (not queued)
+     *  request. If the server's total differs, nothing is saved (C6). */
+    expectedTotalCents?: unknown
   }>(request)
   if (!body) {
     return NextResponse.json({ error: 'Malformed request body' }, { status: 400 })
@@ -65,7 +69,8 @@ export async function POST(request: Request) {
     (body.eventId !== undefined && typeof body.eventId !== 'string') ||
     (body.takenAt !== undefined && typeof body.takenAt !== 'string') ||
     (body.offlineTotalCents !== undefined && (!Number.isInteger(body.offlineTotalCents) || (body.offlineTotalCents as number) < 0)) ||
-    (body.takenByUserId !== undefined && typeof body.takenByUserId !== 'string')
+    (body.takenByUserId !== undefined && typeof body.takenByUserId !== 'string') ||
+    (body.expectedTotalCents !== undefined && !Number.isInteger(body.expectedTotalCents))
   ) {
     return NextResponse.json({ error: 'Missing or invalid fields' }, { status: 400 })
   }
@@ -134,6 +139,17 @@ export async function POST(request: Request) {
   // A waiter can never gift a line, no matter what the request body claims; only a cashier or owner can.
   const canGift = staff.role === 'OWNER' || staff.role === 'CASHIER'
   const staffLines = canGift ? resolved.lines : resolved.lines.map(({ line, item }) => ({ line: { ...line, isGift: false }, item }))
+
+  if (body.expectedTotalCents !== undefined) {
+    const { totalCents } = computeTotals(
+      staffLines.map(({ line, item }) => ({ unitPriceCents: item.priceCents, qty: line.qty, isGift: line.isGift === true })),
+      staffDiscount,
+      staffDiscount ? currentEvent.staffDiscountPct : 0
+    )
+    if (totalCents !== body.expectedTotalCents) {
+      return NextResponse.json({ error: 'The total changed. Nothing was saved.', totalCents }, { status: 409 })
+    }
+  }
 
   const result = await placeOrder({
     account,

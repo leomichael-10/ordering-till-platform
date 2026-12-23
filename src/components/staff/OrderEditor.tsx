@@ -32,11 +32,13 @@ export function OrderEditor({
   const [error, setError] = useState<string | null>(null)
 
   useEffect(() => {
-    fetch(`/api/b/${slug}/menu`)
-      .then((response) => response.json())
-      .then((body: { items: MenuItem[]; staffDiscountPct: number }) => {
-        setMenu(body.items.filter((item) => item.available))
-        setPct(body.staffDiscountPct)
+    Promise.all([
+      fetch(`/api/b/${slug}/menu`).then((response) => response.json()),
+      fetch(`/api/staff/pricing?slug=${encodeURIComponent(slug)}`).then((response) => response.json()),
+    ])
+      .then(([menuBody, pricingBody]: [{ items: MenuItem[] }, { staffDiscountPct: number }]) => {
+        setMenu(menuBody.items.filter((item) => item.available))
+        setPct(pricingBody.staffDiscountPct)
       })
       .catch(() => setError('Could not load the menu. Editing needs an internet connection.'))
   }, [slug])

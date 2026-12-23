@@ -26,11 +26,9 @@ export async function GET(_request: Request, { params }: { params: Promise<{ slu
     // Kept by a device taking an order offline, so the order it eventually sends stays on
     // the event it was actually taken under, even if a different one is current by then (B5).
     eventId: currentEvent?.id ?? null,
-    // So a counter order can be printed on the device before the server ever confirms it
-    // (B8): the account's code prefix and the live staff-discount percentage, both needed to
-    // build a locally correct ticket.
+    // So a counter order can be printed on the device before the server ever confirms it (B8).
+    // The staff-discount percentage is staff-only: GET /api/staff/pricing (C6).
     codePrefix: account.codePrefix,
-    staffDiscountPct: currentEvent?.staffDiscountPct ?? 0,
     items,
   })
 }

@@ -12,13 +12,14 @@ import { computeTotals } from '../../../../../../lib/totals'
  */
 export async function POST(request: Request, { params }: { params: Promise<{ id: string }> }) {
   const { id } = await params
-  const body = await readJson<{ slug?: unknown; version?: unknown; tappedByUserId?: unknown }>(request)
+  const body = await readJson<{ slug?: unknown; version?: unknown; tappedByUserId?: unknown; expectedTotalCents?: unknown }>(request)
   const auth = await tillStaff(request, body?.slug)
   if ('response' in auth) return auth.response
   const { accountId, userId } = auth.staff
   if (
     !Number.isInteger(body?.version) ||
-    (body?.tappedByUserId !== undefined && typeof body.tappedByUserId !== 'string')
+    (body?.tappedByUserId !== undefined && typeof body.tappedByUserId !== 'string') ||
+    (body?.expectedTotalCents !== undefined && !Number.isInteger(body.expectedTotalCents))
   ) {
     return NextResponse.json({ error: 'Missing or invalid fields' }, { status: 400 })
   }
@@ -36,11 +37,20 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
   // Totals are recomputed from the lines at the moment of payment (C5); any edit since this read
   // bumps the version, so the guarded update below can never charge lines it did not see.
   const current = await prisma.order.findFirst({ where: { id, accountId }, include: { lines: true } })
-  const totals = current ? computeTotals(current.lines, current.staffDiscount, current.discountPct) : {}
+  const totals = current ? computeTotals(current.lines, current.staffDiscount, current.discountPct) : null
+
+  // Exact cash (C6): never take money for a total the cashier was not shown.
+  if (current && totals && body!.expectedTotalCents !== undefined && totals.totalCents !== body!.expectedTotalCents) {
+    const order = await prisma.order.findFirstOrThrow({ where: { id, accountId }, include: staffOrderInclude })
+    return NextResponse.json(
+      { error: 'The total changed. Nothing was charged — check the new total.', order: { ...serializeStaffOrder(order), ...totals } },
+      { status: 409 }
+    )
+  }
 
   const updated = await prisma.order.updateMany({
     where: { id, accountId, status: { in: ['PLACED', 'CLAIMED'] }, version: body!.version as number },
-    data: { ...totals, status: 'PAID', paidAt: new Date(), paidById: userId, version: { increment: 1 } },
+    data: { ...(totals ?? {}), status: 'PAID', paidAt: new Date(), paidById: userId, version: { increment: 1 } },
   })
 
   const order = await prisma.order.findFirst({ where: { id, accountId }, include: staffOrderInclude })
