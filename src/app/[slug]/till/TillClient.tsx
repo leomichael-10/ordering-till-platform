@@ -503,6 +503,7 @@ export function TillClient({
           >
             {printerOn ? 'Printing on this laptop: on' : 'Printing on this laptop: off'}
           </button>
+          <a href={`/${slug}/till/close`} className="rounded px-3 py-2 text-sm text-white/60 underline">Close the day</a>
           <SignOutButton slug={slug} className="rounded px-3 py-2 text-sm text-white/60 underline" />
         </div>
       </header>

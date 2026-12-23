@@ -48,6 +48,20 @@ export function businessDayRange(
   return { start, end, label }
 }
 
+/** The business day that started on `label` ("YYYY-MM-DD"), or null if it is not a real date. */
+export function dayRangeForLabel(
+  label: string,
+  startHour: number = DEFAULT_DAY_START_HOUR,
+  timeZone: string = BUSINESS_TIME_ZONE
+): { start: Date; end: Date; label: string } | null {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(label)
+  if (!match) return null
+  const [y, m, d] = match.slice(1).map(Number)
+  const check = new Date(Date.UTC(y, m - 1, d))
+  if (check.getUTCFullYear() !== y || check.getUTCMonth() !== m - 1 || check.getUTCDate() !== d) return null
+  return { start: wallTimeToUtc(y, m, d, startHour, timeZone), end: wallTimeToUtc(y, m, d + 1, startHour, timeZone), label }
+}
+
 /** The business day of an account right now (or at `at`), using the owner's start hour. */
 export async function accountBusinessDay(accountId: string, at: Date = new Date()) {
   const { prisma } = await import('./prisma')

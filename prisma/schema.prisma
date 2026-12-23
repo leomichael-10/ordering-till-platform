@@ -27,6 +27,7 @@ model Account {
   events    Event[]
   orders    Order[]
   admins    PlatformAdminAccount[]
+  dayCloses DayClose[]
 }
 
 // OWNER   — per-business setup login (menu, staff, events, settings) and the till.
@@ -162,6 +163,9 @@ model Order {
   createdById       String?
   collectedById     String?
   placedAt          DateTime    @default(now())
+  // When the server received it (placedAt is the device's time, earlier for an offline order).
+  // D2: an order taken during a closed day but received after the close is "Arrived after closing".
+  receivedAt        DateTime    @default(now())
   claimedAt         DateTime?
   paidAt            DateTime?
   cancelledAt       DateTime?
@@ -236,4 +240,28 @@ model OrderLine {
   item  MenuItem? @relation(fields: [menuItemId], references: [id], onDelete: SetNull)
 
   @@index([orderId])
+}
+
+// D2: the fixed record saved when a cashier or owner closes a business day. Never recomputed:
+// orders that arrive later are shown beside it as "Arrived after closing", never folded in.
+model DayClose {
+  id              String   @id @default(cuid())
+  accountId       String
+  // The business day (D1) this closes, by the date it started on, e.g. "2026-12-22".
+  dayLabel        String
+  dayStart        DateTime
+  dayEnd          DateTime
+  closedById      String
+  // Kept as text so the record stays readable even if the person is renamed or removed.
+  closedByName    String
+  closedAt        DateTime @default(now())
+  countedCents    Int
+  expectedCents   Int
+  differenceCents Int
+  // The figures shown when it was closed: cash per person, waiters owing, orders to check.
+  summary         Json
+
+  account Account @relation(fields: [accountId], references: [id], onDelete: Cascade)
+
+  @@unique([accountId, dayLabel])
 }
