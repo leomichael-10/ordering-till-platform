@@ -79,7 +79,8 @@ Sign-out, `mustChangePassword` in the API, `/api/session/refresh`, rate limits, 
 - [x] **C7. Gifts by quantity.** 3 lattes can be 2 paid and 1 gift, in new orders and when editing.
   Proof: tests/gift-split.test.ts (cart and edit splits); tests/api-till-edit.test.ts (`gifts by quantity (C7)`: create 2+1, edit split via `copyOf` at the old price, foreign line 400). Gift steppers in OrderPad and OrderEditor.
 - [x] **C8. Prints are never skipped.** `TillClient` adds to `claimedRef` before the request succeeds. Fix it: a failed request is tried again, polls never overlap, and turning printing off does not lose a claimed ticket. Proof: tests/print-poller.test.ts (`createPrintPoller (C8)`, 5 tests); tests/api-till-edit.test.ts (`print claims survive a lost answer (C8)`).
-- [ ] **C9. Printed ticket.** Large code, waiter name or Customer, items, gifts, note, price per line, total, and PAID or NOT PAID. Check 15 lines and Arabic names at 80 mm.
+- [x] **C9. Printed ticket.** Large code, waiter name or Customer, items, gifts, note, price per line, total, and PAID or NOT PAID. Check 15 lines and Arabic names at 80 mm.
+  Proof: tests/print-ticket.test.ts (`ticketModel (C9)`); e2e/print.spec.ts (15 lines, Arabic, 74 mm, no overflow; screenshot casheir-screenshots/c9-ticket-80mm-15-lines-arabic.png). Also: embedded test Postgres now UTF-8.
 - [ ] **C10. Void.** Reason required for paid orders, optional for unpaid ones. A proper dialog, away from the Paid button.
 - [ ] **C11. Change calculator.** Optional "Cash received" that shows the change. Not stored.
 - [ ] **C12. Menu refresh and session.** The staff menu refreshes every 30 seconds without losing the cart and names removed drinks. Every 401 leads to sign-in without losing orders.

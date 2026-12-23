@@ -12,7 +12,7 @@ const dataDir = path.resolve(process.cwd(), '.test-db/e2e')
 
 async function main() {
   rmSync(dataDir, { recursive: true, force: true })
-  const pg = new EmbeddedPostgres({ databaseDir: dataDir, port: E2E_DB_PORT, user: 'postgres', password: 'postgres', persistent: false, onLog: () => {} })
+  const pg = new EmbeddedPostgres({ databaseDir: dataDir, port: E2E_DB_PORT, user: 'postgres', password: 'postgres', persistent: false, initdbFlags: ['--encoding=UTF8', '--locale=C'], onLog: () => {} })
   await pg.initialise()
   await pg.start()
   await pg.createDatabase('casheir_e2e')

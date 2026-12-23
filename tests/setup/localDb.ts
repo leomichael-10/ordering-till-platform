@@ -19,6 +19,8 @@ export async function setup() {
     user: 'postgres',
     password: 'postgres',
     persistent: false,
+    // UTF-8 whatever the Windows locale is, so Arabic names can be stored.
+    initdbFlags: ['--encoding=UTF8', '--locale=C'],
     onLog: () => {},
   })
   await pg.initialise()
