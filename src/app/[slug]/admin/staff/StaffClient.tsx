@@ -3,6 +3,12 @@
 import { useEffect, useState } from 'react'
 import { useAdminError } from '../AdminShell'
 
+const ROLE_LABEL: Record<'OWNER' | 'CASHIER' | 'WAITER', string> = {
+  OWNER: 'an owner',
+  CASHIER: 'a cashier',
+  WAITER: 'a waiter',
+}
+
 type StaffUser = {
   id: string
   username: string
@@ -20,6 +26,7 @@ export function StaffClient({ slug }: { slug: string }) {
   const [newDisplayName, setNewDisplayName] = useState('')
   const [newRole, setNewRole] = useState<'OWNER' | 'CASHIER' | 'WAITER'>('CASHIER')
   const [newPassword, setNewPassword] = useState('')
+  const [notice, setNotice] = useState<string | null>(null)
 
   async function load() {
     setLoading(true)
@@ -72,6 +79,25 @@ export function StaffClient({ slug }: { slug: string }) {
     await load()
   }
 
+  async function handleChangeRole(user: StaffUser, role: StaffUser['role']) {
+    if (role === user.role) return
+    setError(null)
+    setNotice(null)
+    const response = await fetch(`/api/admin/staff/${user.id}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ slug, role }),
+    })
+    if (!response.ok) {
+      const body = await response.json().catch(() => ({}))
+      setError(body.error ?? 'Could not change the role.')
+      await load()
+      return
+    }
+    setNotice(`${user.displayName} is now ${ROLE_LABEL[role]}. They see their new screen after they sign in again.`)
+    await load()
+  }
+
   async function handleResetPassword(user: StaffUser) {
     const password = window.prompt(`New starting password for ${user.displayName} (min 8 characters):`)
     if (!password) return
@@ -90,6 +116,11 @@ export function StaffClient({ slug }: { slug: string }) {
   return (
     <div className="max-w-2xl">
       <h1 className="mb-4 text-xl font-semibold">Staff</h1>
+      {notice && (
+        <p role="status" className="mb-4 rounded bg-green-50 p-2 text-sm text-green-800 dark:bg-green-950 dark:text-green-300">
+          {notice}
+        </p>
+      )}
 
       {loading ? (
         <p className="text-sm text-black/60 dark:text-white/60">Loading…</p>
@@ -106,6 +137,16 @@ export function StaffClient({ slug }: { slug: string }) {
                   {user.lastLoginAt ? ` · last login ${new Date(user.lastLoginAt).toLocaleString()}` : ''}
                 </p>
               </div>
+              <select
+                aria-label={`Role for ${user.displayName}`}
+                value={user.role}
+                onChange={(e) => handleChangeRole(user, e.target.value as StaffUser['role'])}
+                className="rounded border border-black/20 bg-transparent px-2 py-1 text-sm dark:border-white/20"
+              >
+                <option value="OWNER">Owner</option>
+                <option value="CASHIER">Cashier</option>
+                <option value="WAITER">Waiter</option>
+              </select>
               <button onClick={() => handleResetPassword(user)} className="text-sm">
                 Reset password
               </button>

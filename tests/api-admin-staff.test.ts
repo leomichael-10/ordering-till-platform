@@ -1,6 +1,7 @@
 import { describe, it, expect, afterAll } from 'vitest'
 import { GET, POST } from '../src/app/api/admin/staff/route'
 import { PATCH } from '../src/app/api/admin/staff/[id]/route'
+import { GET as tillOrdersGET } from '../src/app/api/till/orders/route'
 import { createSessionToken } from '../src/lib/session'
 import { prisma } from '../src/lib/prisma'
 import argon2 from 'argon2'
@@ -286,5 +287,43 @@ describe('PATCH /api/admin/staff/[id]', () => {
       await prisma.user.update({ where: { id: owner.id }, data: { active: true } })
       await prisma.user.delete({ where: { id: secondOwner.id } })
     }
+  })
+})
+
+describe('changing a role (E6)', () => {
+  it('lets the owner change a cashier to a waiter, and the till refuses that person on the next request', async () => {
+    const { cookie: owner } = await ownerCookie('choco')
+    const { cashier, cookie: cashierToken } = await cashierCookie('choco')
+    const before = await tillOrdersGET(withCookie('http://localhost/api/till/orders?slug=choco', cashierToken))
+    expect(before.status).toBe(200)
+    try {
+      const response = await PATCH(
+        withCookie(`http://localhost/api/admin/staff/${cashier.id}`, owner, {
+          method: 'PATCH',
+          body: JSON.stringify({ slug: 'choco', role: 'WAITER' }),
+        }),
+        { params: Promise.resolve({ id: cashier.id }) }
+      )
+      expect(response.status).toBe(200)
+      expect((await response.json()).role).toBe('WAITER')
+      const after = await tillOrdersGET(withCookie('http://localhost/api/till/orders?slug=choco', cashierToken))
+      expect(after.status).toBe(403)
+    } finally {
+      await prisma.user.update({ where: { id: cashier.id }, data: { role: 'CASHIER' } })
+    }
+  })
+
+  it('refuses an unknown role', async () => {
+    const { cookie: owner } = await ownerCookie('choco')
+    const { cashier } = await cashierCookie('choco')
+    const response = await PATCH(
+      withCookie(`http://localhost/api/admin/staff/${cashier.id}`, owner, {
+        method: 'PATCH',
+        body: JSON.stringify({ slug: 'choco', role: 'ADMIN' }),
+      }),
+      { params: Promise.resolve({ id: cashier.id }) }
+    )
+    expect(response.status).toBe(400)
+    expect((await prisma.user.findUniqueOrThrow({ where: { id: cashier.id } })).role).toBe('CASHIER')
   })
 })
