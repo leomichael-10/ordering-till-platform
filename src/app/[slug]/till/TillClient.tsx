@@ -17,6 +17,20 @@ import { removeQueuedTillAction, saveQueuedTillAction } from '../../../lib/offli
 const PRINT_POLL_MS = 3000
 
 type PrintJob = { order: StaffOrder; manual: boolean }
+
+type TillLists = {
+  toPay: StaffOrder[]
+  toHandOver: StaffOrder[]
+  waiters: { id: string; name: string; totalCents: number; orders: StaffOrder[] }[]
+  done: StaffOrder[]
+  counts: { toPay: number; toHandOver: number; waiters: number; done: number }
+}
+const EMPTY_LISTS: TillLists = { toPay: [], toHandOver: [], waiters: [], done: [], counts: { toPay: 0, toHandOver: 0, waiters: 0, done: 0 } }
+
+function minutesWaiting(placedAt: string): string {
+  const minutes = Math.max(0, Math.floor((Date.now() - new Date(placedAt).getTime()) / 60_000))
+  return minutes < 1 ? 'just now' : `${minutes} min`
+}
 const LIST_POLL_MS = 5000
 
 /** A short alert beep for an order that just arrived late (B7) — synthesized, so it needs no
@@ -79,7 +93,8 @@ export function TillClient({
 
   const [offline, setOffline] = useState(false)
   const offlineSync = useOfflineSync()
-  const [recent, setRecent] = useState<StaffOrder[]>([])
+  const [lists, setLists] = useState<TillLists>(EMPTY_LISTS)
+  const [tab, setTab] = useState<'toPay' | 'toHandOver' | 'waiters' | 'done'>('toHandOver')
   const [query, setQuery] = useState('')
   const [cameraOpen, setCameraOpen] = useState(false)
   const [found, setFound] = useState<StaffOrder | null>(null)
@@ -126,14 +141,14 @@ export function TillClient({
         return
       }
       if (!response.ok) throw new Error()
-      const orders = ((await response.json()) as { orders: StaffOrder[] }).orders
-      setRecent(orders)
+      const next = (await response.json()) as TillLists
+      setLists(next)
       setOffline(false)
-      await saveSnapshot(snapshotKey, orders)
+      await saveSnapshot(snapshotKey, next)
     } catch {
       setOffline(true)
-      const snapshot = await loadSnapshot<StaffOrder[]>(snapshotKey)
-      if (snapshot) setRecent(snapshot.data)
+      const snapshot = await loadSnapshot<TillLists>(snapshotKey)
+      if (snapshot && 'toHandOver' in snapshot.data) setLists(snapshot.data)
     }
   }, [slug])
 
@@ -188,7 +203,7 @@ export function TillClient({
   }, [printerOn])
 
   // --- Arrived-late orders (B7): need a staff decision instead of auto-printing -------
-  const lateArrivals = recent.filter((o) => o.arrivedLate && !o.printedAt && !o.collectedAt && o.status !== 'CANCELLED')
+  const lateArrivals = lists.toHandOver.filter((o) => o.arrivedLate && !o.printedAt)
 
   useEffect(() => {
     const unseen = lateArrivals.filter((o) => !seenLateArrivalsRef.current.has(o.id))
@@ -240,6 +255,60 @@ export function TillClient({
 
   function printAgain(order: StaffOrder) {
     setPrintQueue((queue) => [{ order, manual: true }, ...queue])
+  }
+
+  // --- Lists (C4) ---------------------------------------------------------------------
+  function orderButton(order: StaffOrder, showItems = false) {
+    return (
+      <button
+        type="button"
+        onClick={() => {
+          setFound(order)
+          setEditing(false)
+          setLookupMessage(null)
+        }}
+        className="w-full rounded border border-white/10 p-2 text-left"
+      >
+        <span className="flex justify-between font-semibold">
+          <span>{order.code}</span>
+          <span>{formatPrice(order.totalCents, currency)}</span>
+        </span>
+        {showItems && (
+          <span className="block text-sm">{order.lines.map((line) => `${line.qty}× ${line.nameSnapshot}`).join(', ')}</span>
+        )}
+        <span className="block text-xs text-white/60">
+          {takenByLabel(order)} · {formatCairoTime(order.placedAt)} · {minutesWaiting(order.placedAt)} ·{' '}
+          {order.status === 'CANCELLED'
+            ? 'cancelled'
+            : order.collectedAt
+              ? 'handed over'
+              : order.status !== 'PAID'
+                ? 'not paid'
+                : order.printedAt
+                  ? 'printed, waiting'
+                  : 'waiting to print'}
+        </span>
+      </button>
+    )
+  }
+
+  async function payWaiter(waiter: TillLists['waiters'][number]) {
+    if (busy) return
+    setBusy(true)
+    try {
+      const response = await fetch(`/api/till/waiters/${waiter.id}/pay`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ slug, orderIds: waiter.orders.map((order) => order.id) }),
+      })
+      const body = await response.json()
+      setLookupMessage(response.ok ? `Cash taken from ${waiter.name}.` : (body.error ?? 'That did not work'))
+      loadRecent()
+    } catch {
+      setLookupMessage('Taking a waiter\'s cash needs an internet connection. Nothing was changed.')
+    } finally {
+      setBusy(false)
+    }
   }
 
   // --- Scan / look up -----------------------------------------------------------------
@@ -586,37 +655,53 @@ export function TillClient({
         </section>
 
         <section>
-          <h2 className="mb-2 font-semibold">Latest orders</h2>
-          <ul className="space-y-2">
-            {recent.map((order) => (
-              <li key={order.id}>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setFound(order)
-                    setLookupMessage(null)
-                  }}
-                  className="w-full rounded border border-white/10 p-2 text-left"
-                >
-                  <span className="flex justify-between font-semibold">
-                    <span>{order.code}</span>
-                    <span>{formatPrice(order.totalCents, currency)}</span>
-                  </span>
-                  <span className="block text-xs text-white/60">
-                    {takenByLabel(order)} · {formatCairoTime(order.placedAt)} ·{' '}
-                    {order.status !== 'PAID'
-                      ? order.status.toLowerCase()
-                      : order.collectedAt
-                        ? 'handed over'
-                        : order.printedAt
-                          ? 'printed, waiting'
-                          : 'waiting to print'}
-                  </span>
-                </button>
-              </li>
+          <div role="tablist" className="mb-2 flex flex-wrap gap-2">
+            {([
+              ['toPay', 'To pay', lists.counts.toPay],
+              ['toHandOver', 'To hand over', lists.counts.toHandOver],
+              ['waiters', 'Waiters', lists.counts.waiters],
+              ['done', 'Done', lists.counts.done],
+            ] as const).map(([key, label, count]) => (
+              <button
+                key={key}
+                type="button"
+                role="tab"
+                aria-selected={tab === key}
+                onClick={() => setTab(key)}
+                className={`rounded px-3 py-2 text-sm font-semibold ${tab === key ? 'bg-white text-black' : 'bg-white/10'}`}
+              >
+                {label} ({count})
+              </button>
             ))}
-            {recent.length === 0 && <li className="text-sm text-white/50">No orders yet in this event.</li>}
-          </ul>
+          </div>
+
+          {tab === 'waiters' ? (
+            <ul className="space-y-3">
+              {lists.waiters.map((waiter) => (
+                <li key={waiter.id} className="rounded border border-white/10 p-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-semibold">{waiter.name} owes {formatPrice(waiter.totalCents, currency)} ({waiter.orders.length})</span>
+                    <button type="button" disabled={busy} onClick={() => payWaiter(waiter)} className="rounded bg-emerald-600 px-3 py-2 text-sm font-semibold text-white">
+                      Cash taken · {formatPrice(waiter.totalCents, currency)}
+                    </button>
+                  </div>
+                  <ul className="mt-2 space-y-1">
+                    {waiter.orders.map((order) => (
+                      <li key={order.id}>{orderButton(order)}</li>
+                    ))}
+                  </ul>
+                </li>
+              ))}
+              {lists.waiters.length === 0 && <li className="text-sm text-white/50">No waiter owes anything.</li>}
+            </ul>
+          ) : (
+            <ul className="space-y-2">
+              {lists[tab].map((order) => (
+                <li key={order.id}>{orderButton(order, tab === 'toHandOver')}</li>
+              ))}
+              {lists[tab].length === 0 && <li className="text-sm text-white/50">Nothing here.</li>}
+            </ul>
+          )}
         </section>
       </div>
     </div>

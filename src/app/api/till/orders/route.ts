@@ -5,7 +5,13 @@ import { serializeStaffOrder, staffOrderInclude } from '../../../../lib/staffOrd
 
 const AUTO_CANCEL_AFTER_MS = 30 * 60 * 1000
 
-/** The latest orders in the current event, newest first, for the cashier's list. */
+const DONE_LIMIT = 50
+
+/**
+ * The cashier's lists for the current event (C4), each with a count: To pay (customer orders
+ * not paid yet), To hand over (what to prepare, oldest first), Waiters (who owes what) and Done
+ * (the latest 50 handed over or cancelled). The first three are never cut off.
+ */
 export async function GET(request: Request) {
   const auth = await tillStaff(request, new URL(request.url).searchParams.get('slug'))
   if ('response' in auth) return auth.response
@@ -19,13 +25,46 @@ export async function GET(request: Request) {
   })
 
   const currentEvent = await prisma.event.findFirst({ where: { accountId, isCurrent: true } })
-  if (!currentEvent) return NextResponse.json({ orders: [] })
+  if (!currentEvent) {
+    return NextResponse.json({ toPay: [], toHandOver: [], waiters: [], done: [], counts: { toPay: 0, toHandOver: 0, waiters: 0, done: 0 } })
+  }
+  const inEvent = { accountId, eventId: currentEvent.id }
+  const doneWhere = { ...inEvent, OR: [{ collectedAt: { not: null } }, { status: 'CANCELLED' as const }] }
 
-  const orders = await prisma.order.findMany({
-    where: { accountId, eventId: currentEvent.id },
-    include: staffOrderInclude,
-    orderBy: { placedAt: 'desc' },
-    take: 50,
+  const [toPay, toHandOver, waiterOrders, done, doneCount] = await Promise.all([
+    prisma.order.findMany({
+      where: { ...inEvent, createdById: null, status: { in: ['PLACED', 'CLAIMED'] } },
+      include: staffOrderInclude,
+      orderBy: { placedAt: 'asc' },
+    }),
+    prisma.order.findMany({
+      where: { ...inEvent, collectedAt: null, OR: [{ status: 'PAID' }, { status: 'PLACED', createdBy: { role: 'WAITER' } }] },
+      include: staffOrderInclude,
+      orderBy: { placedAt: 'asc' },
+    }),
+    prisma.order.findMany({
+      where: { ...inEvent, status: 'PLACED', createdBy: { role: 'WAITER' } },
+      include: { ...staffOrderInclude, createdBy: { select: { id: true, displayName: true, role: true } } },
+      orderBy: { placedAt: 'asc' },
+    }),
+    prisma.order.findMany({ where: doneWhere, include: staffOrderInclude, orderBy: { updatedAt: 'desc' }, take: DONE_LIMIT }),
+    prisma.order.count({ where: doneWhere }),
+  ])
+
+  const byWaiter = new Map<string, { id: string; name: string; totalCents: number; orders: ReturnType<typeof serializeStaffOrder>[] }>()
+  for (const order of waiterOrders) {
+    const waiter = order.createdBy!
+    const entry = byWaiter.get(waiter.id) ?? { id: waiter.id, name: waiter.displayName, totalCents: 0, orders: [] }
+    entry.totalCents += order.totalCents
+    entry.orders.push(serializeStaffOrder(order))
+    byWaiter.set(waiter.id, entry)
+  }
+
+  return NextResponse.json({
+    toPay: toPay.map(serializeStaffOrder),
+    toHandOver: toHandOver.map(serializeStaffOrder),
+    waiters: [...byWaiter.values()],
+    done: done.map(serializeStaffOrder),
+    counts: { toPay: toPay.length, toHandOver: toHandOver.length, waiters: waiterOrders.length, done: doneCount },
   })
-  return NextResponse.json({ orders: orders.map(serializeStaffOrder) })
 }
