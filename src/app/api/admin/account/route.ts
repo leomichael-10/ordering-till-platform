@@ -21,7 +21,7 @@ export async function GET(request: Request) {
 }
 
 export async function PATCH(request: Request) {
-  let body: { slug?: unknown; name?: unknown; currency?: unknown; staffDiscountPct?: unknown; codePrefix?: unknown }
+  let body: { slug?: unknown; name?: unknown; currency?: unknown; staffDiscountPct?: unknown; codePrefix?: unknown; dayStartHour?: unknown }
   try {
     body = await request.json()
   } catch {
@@ -55,6 +55,13 @@ export async function PATCH(request: Request) {
     return NextResponse.json({ error: 'codePrefix must be exactly 2 letters or digits' }, { status: 400 })
   }
 
+  if (
+    body.dayStartHour !== undefined &&
+    (!Number.isInteger(body.dayStartHour) || (body.dayStartHour as number) < 0 || (body.dayStartHour as number) > 23)
+  ) {
+    return NextResponse.json({ error: 'dayStartHour must be a whole hour from 0 to 23' }, { status: 400 })
+  }
+
   const updated = await prisma.account.update({
     where: { id: owner.accountId },
     data: {
@@ -62,6 +69,7 @@ export async function PATCH(request: Request) {
       ...(body.currency !== undefined ? { currency: body.currency as string } : {}),
       ...(body.staffDiscountPct !== undefined ? { staffDiscountPct: body.staffDiscountPct as number } : {}),
       ...(body.codePrefix !== undefined ? { codePrefix: (body.codePrefix as string).toUpperCase() } : {}),
+      ...(body.dayStartHour !== undefined ? { dayStartHour: body.dayStartHour as number } : {}),
     },
   })
   return NextResponse.json(updated)

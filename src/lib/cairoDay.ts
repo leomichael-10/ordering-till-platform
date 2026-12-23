@@ -11,6 +11,50 @@ function offsetMinutes(at: Date, timeZone: string): number {
   return match[1] === '-' ? -minutes : minutes
 }
 
+/** D1: a business day starts at 5:00 Cairo unless the owner sets another hour. */
+export const DEFAULT_DAY_START_HOUR = 5
+
+function wallClock(at: Date, timeZone: string) {
+  const parts = Object.fromEntries(
+    new Intl.DateTimeFormat('en-CA', { timeZone, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', hourCycle: 'h23' })
+      .formatToParts(at)
+      .map((part) => [part.type, part.value])
+  )
+  return { year: Number(parts.year), month: Number(parts.month), day: Number(parts.day), hour: Number(parts.hour) }
+}
+
+function wallTimeToUtc(year: number, month: number, day: number, hour: number, timeZone: string): Date {
+  const guess = Date.UTC(year, month - 1, day, hour)
+  return new Date(guess - offsetMinutes(new Date(guess), timeZone) * 60_000)
+}
+
+/**
+ * The business day that contains `at` (D1): from `startHour` Cairo time to the same hour the next
+ * day, as a UTC half-open range [start, end). Labelled with the date it started on, so 02:00 on the
+ * 23rd belongs to the 22nd when the day starts at 5:00.
+ */
+export function businessDayRange(
+  at: Date = new Date(),
+  startHour: number = DEFAULT_DAY_START_HOUR,
+  timeZone: string = BUSINESS_TIME_ZONE
+): { start: Date; end: Date; label: string } {
+  const now = wallClock(at, timeZone)
+  const dayOffset = now.hour < startHour ? -1 : 0
+  const startDay = new Date(Date.UTC(now.year, now.month - 1, now.day + dayOffset))
+  const [y, m, d] = [startDay.getUTCFullYear(), startDay.getUTCMonth() + 1, startDay.getUTCDate()]
+  const start = wallTimeToUtc(y, m, d, startHour, timeZone)
+  const end = wallTimeToUtc(y, m, d + 1, startHour, timeZone)
+  const label = `${y}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`
+  return { start, end, label }
+}
+
+/** The business day of an account right now (or at `at`), using the owner's start hour. */
+export async function accountBusinessDay(accountId: string, at: Date = new Date()) {
+  const { prisma } = await import('./prisma')
+  const account = await prisma.account.findUniqueOrThrow({ where: { id: accountId }, select: { dayStartHour: true } })
+  return businessDayRange(at, account.dayStartHour)
+}
+
 /**
  * The calendar day in Cairo that contains `at`, as a UTC half-open range [start, end).
  * Per-staff "today" figures (and a future daily target) are counted on this range.

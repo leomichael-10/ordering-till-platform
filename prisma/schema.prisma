@@ -17,6 +17,9 @@ model Account {
   // No @default: every Account-creating path (signup, seed) must supply this explicitly —
   // see migration <ts>_add_account_code_prefix for the backfill of rows that predate the column.
   codePrefix       String
+  // D1: the business day runs from this hour (Cairo time) to the same hour next day, so a night
+  // past midnight stays one day. Every "today" figure uses it.
+  dayStartHour     Int      @default(5)
   createdAt        DateTime @default(now())
 
   users     User[]

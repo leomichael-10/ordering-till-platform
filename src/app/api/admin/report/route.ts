@@ -2,7 +2,7 @@ import { NextResponse } from 'next/server'
 import { prisma } from '../../../../lib/prisma'
 import { requireOwner, readSessionCookie } from '../../../../lib/auth'
 import { staffAuthErrorResponse as errorResponse } from '../../../../lib/apiErrors'
-import { cairoDayRange } from '../../../../lib/cairoDay'
+import { accountBusinessDay } from '../../../../lib/cairoDay'
 import { businessStats } from '../../../../lib/staffStats'
 
 /** Sales and per-staff figures for the owner: today (Cairo) or the current event. */
@@ -21,7 +21,7 @@ export async function GET(request: Request) {
   }
 
   const period = url.searchParams.get('period') === 'event' ? 'event' : 'today'
-  const day = cairoDayRange()
+  const day = await accountBusinessDay(owner.accountId)
   const currentEvent = await prisma.event.findFirst({
     where: { accountId: owner.accountId, isCurrent: true },
     select: { id: true, name: true, orderingOpen: true },

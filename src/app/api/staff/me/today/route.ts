@@ -1,10 +1,10 @@
 import { NextResponse } from 'next/server'
 import { readSessionCookie, requireRole, ORDER_TAKING_ROLES } from '../../../../../lib/auth'
 import { staffAuthErrorResponse } from '../../../../../lib/apiErrors'
-import { cairoDayRange } from '../../../../../lib/cairoDay'
+import { accountBusinessDay } from '../../../../../lib/cairoDay'
 import { myDayStats } from '../../../../../lib/staffStats'
 
-/** The signed-in staff member's own orders and sales for today (Cairo time). */
+/** The signed-in staff member's own orders and sales for today's business day (D1). */
 export async function GET(request: Request) {
   const slug = new URL(request.url).searchParams.get('slug')
   if (!slug) {
@@ -16,6 +16,6 @@ export async function GET(request: Request) {
   } catch (error) {
     return staffAuthErrorResponse(error)
   }
-  const range = cairoDayRange()
+  const range = await accountBusinessDay(staff.accountId)
   return NextResponse.json({ day: range.label, ...(await myDayStats(staff.accountId, staff.userId, range)) })
 }

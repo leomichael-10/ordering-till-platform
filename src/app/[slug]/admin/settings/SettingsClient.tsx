@@ -9,6 +9,7 @@ type Account = {
   currency: string
   staffDiscountPct: number
   codePrefix: string
+  dayStartHour: number
 }
 
 export function SettingsClient({ slug }: { slug: string }) {
@@ -132,6 +133,19 @@ export function SettingsClient({ slug }: { slug: string }) {
             onChange={(e) => setAccount({ ...account, codePrefix: e.target.value.toUpperCase() })}
             className="mt-1 w-20 rounded border border-black/20 bg-transparent px-2 py-1 dark:border-white/20"
           />
+        </label>
+        <label className="block">
+          <span className="block text-sm text-black/60 dark:text-white/60">The business day starts at (Cairo time)</span>
+          <select
+            value={account.dayStartHour}
+            onChange={(e) => setAccount({ ...account, dayStartHour: Number(e.target.value) })}
+            className="mt-1 w-28 rounded border border-black/20 bg-transparent px-2 py-1 dark:border-white/20"
+          >
+            {Array.from({ length: 24 }, (_, hour) => (
+              <option key={hour} value={hour}>{`${String(hour).padStart(2, '0')}:00`}</option>
+            ))}
+          </select>
+          <span className="mt-1 block text-xs text-black/50 dark:text-white/50">Orders after midnight count for the day before until this hour.</span>
         </label>
         <button type="submit" className="rounded bg-foreground px-4 py-1.5 text-sm text-background">
           Save

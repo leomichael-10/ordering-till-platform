@@ -2,7 +2,7 @@ import { NextResponse } from 'next/server'
 import { prisma } from '../../../../../lib/prisma'
 import { readSessionCookie, requireRole, ORDER_TAKING_ROLES } from '../../../../../lib/auth'
 import { staffAuthErrorResponse } from '../../../../../lib/apiErrors'
-import { cairoDayRange } from '../../../../../lib/cairoDay'
+import { accountBusinessDay } from '../../../../../lib/cairoDay'
 import { serializeStaffOrder, staffOrderInclude } from '../../../../../lib/staffOrderView'
 
 /** The signed-in staff member's own orders for today (Cairo time), newest first. */
@@ -17,7 +17,7 @@ export async function GET(request: Request) {
   } catch (error) {
     return staffAuthErrorResponse(error)
   }
-  const range = cairoDayRange()
+  const range = await accountBusinessDay(staff.accountId)
   const orders = await prisma.order.findMany({
     // Today's orders, plus any still unpaid from an earlier day, so what a waiter owes never vanishes.
     where: { accountId: staff.accountId, createdById: staff.userId, OR: [{ placedAt: { gte: range.start, lt: range.end } }, { status: 'PLACED' }] },
