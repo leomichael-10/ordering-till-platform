@@ -5,7 +5,9 @@ import { tillStaff } from '../../../../../lib/tillRoute'
 import { computeTotals } from '../../../../../lib/totals'
 import { serializeStaffOrder, staffOrderInclude } from '../../../../../lib/staffOrderView'
 
-type LineInput = { lineId?: unknown; menuItemId?: unknown; qty?: unknown; isGift?: unknown }
+// C7: `copyOf` adds a new line copied from an existing line of this order (same name and price),
+// so part of a line can become a gift at the price it was taken at.
+type LineInput = { lineId?: unknown; menuItemId?: unknown; copyOf?: unknown; qty?: unknown; isGift?: unknown }
 type Body = { slug?: unknown; version?: unknown; lines?: unknown; staffDiscount?: unknown; note?: unknown }
 
 const MAX_QTY = 99
@@ -31,9 +33,8 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
   if (body.note !== undefined && body.note !== null && (typeof body.note !== 'string' || body.note.length > MAX_NOTE)) return bad()
   const lines = body.lines as LineInput[]
   for (const line of lines) {
-    const hasLine = typeof line?.lineId === 'string'
-    const hasItem = typeof line?.menuItemId === 'string'
-    if (hasLine === hasItem) return bad()
+    const kinds = [typeof line?.lineId === 'string', typeof line?.menuItemId === 'string', typeof line?.copyOf === 'string']
+    if (kinds.filter(Boolean).length !== 1) return bad()
     if (!Number.isInteger(line.qty) || (line.qty as number) < 1 || (line.qty as number) > MAX_QTY) return bad()
     if (typeof line.isGift !== 'boolean') return bad()
   }
@@ -49,6 +50,7 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
   const existing = new Map(order.lines.map((line) => [line.id, line]))
   const keptIds = lines.filter((l) => typeof l.lineId === 'string').map((l) => l.lineId as string)
   if (new Set(keptIds).size !== keptIds.length || keptIds.some((lineId) => !existing.has(lineId))) return bad()
+  if (lines.some((l) => typeof l.copyOf === 'string' && !existing.has(l.copyOf))) return bad()
 
   const newItemIds = lines.filter((l) => typeof l.menuItemId === 'string').map((l) => l.menuItemId as string)
   const menuItems = await prisma.menuItem.findMany({
@@ -63,6 +65,10 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
     if (typeof line.lineId === 'string') {
       const old = existing.get(line.lineId)!
       return { lineId: old.id, unitPriceCents: old.unitPriceCents, qty, isGift }
+    }
+    if (typeof line.copyOf === 'string') {
+      const source = existing.get(line.copyOf)!
+      return { menuItemId: source.menuItemId, nameSnapshot: source.nameSnapshot, unitPriceCents: source.unitPriceCents, qty, isGift }
     }
     const item = menu.get(line.menuItemId as string)!
     return { menuItemId: item.id, nameSnapshot: item.name, unitPriceCents: item.priceCents, qty, isGift }

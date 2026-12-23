@@ -199,3 +199,54 @@ describe('print claims survive a lost answer (C8)', () => {
     expect(await claim('other')).toBe(false)
   })
 })
+
+describe('gifts by quantity (C7)', () => {
+  it('a counter order can have 2 paid lattes and 1 gift latte', async () => {
+    const [first] = await items()
+    const response = await createStaffOrder(
+      request('/api/staff/orders', await cookieFor('choco', 'omar'), {
+        slug: 'choco', idempotencyKey: crypto.randomUUID(), staffDiscount: false,
+        lines: [{ menuItemId: first.id, qty: 2, isGift: false }, { menuItemId: first.id, qty: 1, isGift: true }],
+      })
+    )
+    expect(response.status).toBe(201)
+    const order = await response.json()
+    createdOrderIds.push(order.id)
+    expect(order.subtotalCents).toBe(first.priceCents * 3)
+    expect(order.giftCents).toBe(first.priceCents)
+    expect(order.totalCents).toBe(first.priceCents * 2)
+  })
+
+  it('editing splits 1 of 2 into a gift, at the price the order was taken at', async () => {
+    const order = await waiterOrder() // 2 x first, 1 x second
+    const [first] = await items()
+    const twoLine = order.lines.find((l: { qty: number }) => l.qty === 2)
+    const oneLine = order.lines.find((l: { qty: number }) => l.qty === 1)
+    const oldPrice = twoLine.unitPriceCents
+    // The menu price changes after the order was taken: the gift copy must keep the old price.
+    restorePrices.push({ id: first.id, priceCents: first.priceCents })
+    await prisma.menuItem.update({ where: { id: first.id }, data: { priceCents: first.priceCents + 1000 } })
+
+    const response = await edit(order.id, {
+      version: order.version,
+      lines: [
+        { lineId: twoLine.id, qty: 1, isGift: false },
+        { copyOf: twoLine.id, qty: 1, isGift: true },
+        { lineId: oneLine.id, qty: 1, isGift: false },
+      ],
+    })
+    expect(response.status).toBe(200)
+    const edited = await response.json()
+    const giftLine = edited.lines.find((l: { isGift: boolean }) => l.isGift)
+    expect(giftLine).toMatchObject({ qty: 1, unitPriceCents: oldPrice, nameSnapshot: twoLine.nameSnapshot })
+    expect(edited.giftCents).toBe(oldPrice)
+    expect(edited.totalCents).toBe(oldPrice + oneLine.unitPriceCents)
+  })
+
+  it('refuses a copy of a line that is not on this order', async () => {
+    const order = await waiterOrder()
+    const other = await waiterOrder()
+    const response = await edit(order.id, { version: order.version, lines: [{ copyOf: other.lines[0].id, qty: 1, isGift: true }] })
+    expect(response.status).toBe(400)
+  })
+})

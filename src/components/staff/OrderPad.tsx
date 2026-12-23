@@ -6,6 +6,7 @@ import { removeQueuedOrder, requestPersistentStorage, saveQueuedOrder } from '..
 import { loadSnapshot, saveSnapshot } from '../../lib/offline/snapshot'
 import { generateDeviceCode } from '../../lib/offline/deviceCode'
 import { computeTotals } from '../../lib/totals'
+import { cartToOrderLines, changeCartQty, changeGiftQty, type GiftCartLine } from '../../lib/giftSplit'
 
 type MenuItem = { id: string; name: string; category: string | null; priceCents: number; available: boolean }
 
@@ -14,7 +15,6 @@ type MenuItem = { id: string; name: string; category: string | null; priceCents:
  * counter). A counter order is paid on the spot and created PAID; a waiter's table order is
  * sent unpaid (PLACED) and settled with the cashier later.
  */
-type CartLine = { qty: number; isGift: boolean }
 
 export function OrderPad({
   slug,
@@ -51,7 +51,7 @@ export function OrderPad({
   const [codePrefix, setCodePrefix] = useState<string | null>(null)
   const [staffDiscountPct, setStaffDiscountPct] = useState(0)
   const [loadError, setLoadError] = useState<string | null>(null)
-  const [cart, setCart] = useState<Record<string, CartLine>>({})
+  const [cart, setCart] = useState<Record<string, GiftCartLine>>({})
   const [staffDiscount, setStaffDiscount] = useState(false)
   const [submitting, setSubmitting] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -107,13 +107,8 @@ export function OrderPad({
     requestPersistentStorage()
   }, [])
 
-  const lines = useMemo(
-    () =>
-      Object.entries(cart)
-        .filter(([, line]) => line.qty > 0)
-        .map(([menuItemId, line]) => ({ menuItemId, qty: line.qty, isGift: canGift && line.isGift })),
-    [cart, canGift]
-  )
+  // C7: each drink is a paid line and a gift line, e.g. 2 paid lattes and 1 gift latte.
+  const lines = useMemo(() => cartToOrderLines(cart, canGift), [cart, canGift])
   // The exact cash, from the same computeTotals() the server uses (C6) — never "before discount".
   const totals = computeTotals(
     lines.map((line) => ({ unitPriceCents: items.find((i) => i.id === line.menuItemId)?.priceCents ?? 0, qty: line.qty, isGift: line.isGift })),
@@ -122,19 +117,11 @@ export function OrderPad({
   )
 
   function change(itemId: string, delta: number) {
-    setCart((current) => {
-      const existing = current[itemId]
-      const qty = Math.max(0, Math.min(99, (existing?.qty ?? 0) + delta))
-      return { ...current, [itemId]: { qty, isGift: existing?.isGift ?? false } }
-    })
+    setCart((current) => ({ ...current, [itemId]: changeCartQty(current[itemId] ?? { qty: 0, giftQty: 0 }, delta) }))
   }
 
-  function toggleGift(itemId: string) {
-    setCart((current) => {
-      const existing = current[itemId]
-      if (!existing || existing.qty === 0) return current
-      return { ...current, [itemId]: { ...existing, isGift: !existing.isGift } }
-    })
+  function changeGift(itemId: string, delta: number) {
+    setCart((current) => (current[itemId] ? { ...current, [itemId]: changeGiftQty(current[itemId], delta) } : current))
   }
 
   async function placeOrder() {
@@ -291,16 +278,17 @@ export function OrderPad({
                         +
                       </button>
                       {canGift && (
-                        <button
-                          type="button"
-                          onClick={() => toggleGift(item.id)}
-                          aria-pressed={cart[item.id].isGift}
-                          className={`rounded px-2 py-1 text-xs font-semibold ${
-                            cart[item.id].isGift ? 'bg-amber-500 text-white' : 'bg-white/15 text-white/60'
-                          }`}
-                        >
-                          Gift
-                        </button>
+                        <span className="ml-auto flex items-center gap-1 text-xs">
+                          <button type="button" onClick={() => changeGift(item.id, -1)} className="h-9 w-9 rounded bg-white/15" aria-label={`One less gift ${item.name}`}>
+                            −
+                          </button>
+                          <span className={`min-w-14 text-center font-semibold ${cart[item.id].giftQty > 0 ? 'text-amber-400' : 'text-white/60'}`}>
+                            {cart[item.id].giftQty} gift
+                          </span>
+                          <button type="button" onClick={() => changeGift(item.id, 1)} className="h-9 w-9 rounded bg-white/15" aria-label={`One more gift ${item.name}`}>
+                            +
+                          </button>
+                        </span>
                       )}
                     </div>
                   )}

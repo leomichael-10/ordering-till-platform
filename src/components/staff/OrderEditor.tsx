@@ -3,9 +3,11 @@
 import { useEffect, useState } from 'react'
 import { computeTotals } from '../../lib/totals'
 import { formatPrice, type StaffOrder } from './format'
+import { draftToPatchLines } from '../../lib/giftSplit'
 
 type MenuItem = { id: string; name: string; priceCents: number; available: boolean }
-type DraftLine = { key: string; lineId?: string; menuItemId?: string; name: string; unitPriceCents: number; qty: number; isGift: boolean }
+// C7: `giftQty` of the `qty` cups are gifts; saving splits a line into paid and gift parts.
+type DraftLine = { key: string; lineId?: string; menuItemId?: string; name: string; unitPriceCents: number; qty: number; giftQty: number }
 
 /** Edits an unpaid order's lines, gifts, discount and note, then saves it with PATCH (C5). */
 export function OrderEditor({
@@ -22,7 +24,7 @@ export function OrderEditor({
   onCancel: () => void
 }) {
   const fromOrder = (o: StaffOrder): DraftLine[] =>
-    o.lines.map((line) => ({ key: line.id, lineId: line.id, name: line.nameSnapshot, unitPriceCents: line.unitPriceCents, qty: line.qty, isGift: line.isGift }))
+    o.lines.map((line) => ({ key: line.id, lineId: line.id, name: line.nameSnapshot, unitPriceCents: line.unitPriceCents, qty: line.qty, giftQty: line.isGift ? line.qty : 0 }))
   const [lines, setLines] = useState<DraftLine[]>(() => fromOrder(order))
   const [staffDiscount, setStaffDiscount] = useState(order.staffDiscount)
   const [note, setNote] = useState(order.note ?? '')
@@ -43,17 +45,32 @@ export function OrderEditor({
       .catch(() => setError('Could not load the menu. Editing needs an internet connection.'))
   }, [slug])
 
-  const totals = computeTotals(lines, staffDiscount, staffDiscount ? pct : 0)
+  const totals = computeTotals(
+    lines.flatMap((line) => [
+      { unitPriceCents: line.unitPriceCents, qty: line.qty - line.giftQty, isGift: false },
+      { unitPriceCents: line.unitPriceCents, qty: line.giftQty, isGift: true },
+    ]),
+    staffDiscount,
+    staffDiscount ? pct : 0
+  )
 
   function change(key: string, patch: Partial<DraftLine>) {
-    setLines((current) => current.map((line) => (line.key === key ? { ...line, ...patch } : line)).filter((line) => line.qty > 0))
+    setLines((current) =>
+      current
+        .map((line) => {
+          if (line.key !== key) return line
+          const next = { ...line, ...patch }
+          return { ...next, qty: Math.min(99, next.qty), giftQty: Math.max(0, Math.min(next.giftQty, next.qty)) }
+        })
+        .filter((line) => line.qty > 0)
+    )
   }
 
   function add(item: MenuItem) {
     setLines((current) => {
-      const fresh = current.find((line) => line.menuItemId === item.id && !line.isGift)
-      if (fresh) return current.map((line) => (line === fresh ? { ...line, qty: line.qty + 1 } : line))
-      return [...current, { key: crypto.randomUUID(), menuItemId: item.id, name: item.name, unitPriceCents: item.priceCents, qty: 1, isGift: false }]
+      const fresh = current.find((line) => line.menuItemId === item.id && !line.lineId)
+      if (fresh) return current.map((line) => (line === fresh ? { ...line, qty: Math.min(99, line.qty + 1) } : line))
+      return [...current, { key: crypto.randomUUID(), menuItemId: item.id, name: item.name, unitPriceCents: item.priceCents, qty: 1, giftQty: 0 }]
     })
   }
 
@@ -73,9 +90,7 @@ export function OrderEditor({
           version: order.version,
           staffDiscount,
           note: note.trim() || null,
-          lines: lines.map((line) =>
-            line.lineId ? { lineId: line.lineId, qty: line.qty, isGift: line.isGift } : { menuItemId: line.menuItemId, qty: line.qty, isGift: line.isGift }
-          ),
+          lines: draftToPatchLines(lines),
         }),
       })
       const body = await response.json()
@@ -99,9 +114,11 @@ export function OrderEditor({
             <span className="w-8 text-center text-lg font-semibold">{line.qty}</span>
             <button type="button" aria-label={`More ${line.name}`} onClick={() => change(line.key, { qty: line.qty + 1 })} className="h-10 w-10 rounded bg-white/10 text-xl">+</button>
             <span className="flex-1">{line.name} · {formatPrice(line.unitPriceCents, currency)}</span>
-            <label className="flex items-center gap-1 text-sm">
-              <input type="checkbox" checked={line.isGift} onChange={(e) => change(line.key, { isGift: e.target.checked })} /> Gift
-            </label>
+            <span className="flex items-center gap-1 text-sm">
+              <button type="button" aria-label={`One less gift ${line.name}`} onClick={() => change(line.key, { giftQty: line.giftQty - 1 })} className="h-10 w-10 rounded bg-white/10">−</button>
+              <span className={`min-w-14 text-center ${line.giftQty > 0 ? 'font-semibold text-amber-400' : 'text-white/60'}`}>{line.giftQty} gift</span>
+              <button type="button" aria-label={`One more gift ${line.name}`} onClick={() => change(line.key, { giftQty: line.giftQty + 1 })} className="h-10 w-10 rounded bg-white/10">+</button>
+            </span>
           </li>
         ))}
       </ul>
