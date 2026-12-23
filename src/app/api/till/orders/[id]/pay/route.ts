@@ -3,11 +3,12 @@ import { prisma } from '../../../../../../lib/prisma'
 import { readJson } from '../../../../../../lib/apiErrors'
 import { tillStaff } from '../../../../../../lib/tillRoute'
 import { serializeStaffOrder, staffOrderInclude } from '../../../../../../lib/staffOrderView'
+import { computeTotals } from '../../../../../../lib/totals'
 
 /**
  * Takes cash for an order a customer placed on their own phone. Only for unpaid orders, and
  * only at the version the cashier is looking at, so it can never be charged twice. (Waiter and
- * counter orders are already PAID when they are created.) Line editing comes with phase 7.
+ * counter orders are already PAID when they are created.)
  */
 export async function POST(request: Request, { params }: { params: Promise<{ id: string }> }) {
   const { id } = await params
@@ -32,9 +33,14 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
     )
   }
 
+  // Totals are recomputed from the lines at the moment of payment (C5); any edit since this read
+  // bumps the version, so the guarded update below can never charge lines it did not see.
+  const current = await prisma.order.findFirst({ where: { id, accountId }, include: { lines: true } })
+  const totals = current ? computeTotals(current.lines, current.staffDiscount, current.discountPct) : {}
+
   const updated = await prisma.order.updateMany({
     where: { id, accountId, status: { in: ['PLACED', 'CLAIMED'] }, version: body!.version as number },
-    data: { status: 'PAID', paidAt: new Date(), paidById: userId, version: { increment: 1 } },
+    data: { ...totals, status: 'PAID', paidAt: new Date(), paidById: userId, version: { increment: 1 } },
   })
 
   const order = await prisma.order.findFirst({ where: { id, accountId }, include: staffOrderInclude })

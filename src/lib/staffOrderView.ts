@@ -1,7 +1,7 @@
 import type { Prisma } from '@prisma/client'
 
 export const staffOrderInclude = {
-  lines: { select: { nameSnapshot: true, unitPriceCents: true, qty: true, isGift: true } },
+  lines: { select: { id: true, menuItemId: true, nameSnapshot: true, unitPriceCents: true, qty: true, isGift: true } },
   createdBy: { select: { displayName: true, role: true } },
   collectedBy: { select: { displayName: true } },
   cancelledBy: { select: { displayName: true } },

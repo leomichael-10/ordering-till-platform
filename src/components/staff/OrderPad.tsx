@@ -172,7 +172,7 @@ export function OrderPad({
         offlineTotalCents: null,
         arrivedLate: false,
         note: null,
-        lines: linesWithNames.map((l) => ({ nameSnapshot: l.nameSnapshot, unitPriceCents: l.unitPriceCents, qty: l.qty, isGift: l.isGift })),
+        lines: linesWithNames.map((l, i) => ({ id: `local-${i}`, menuItemId: l.menuItemId, nameSnapshot: l.nameSnapshot, unitPriceCents: l.unitPriceCents, qty: l.qty, isGift: l.isGift })),
         takenBy: takenByName ? { name: takenByName, role: 'CASHIER' } : null,
         placedAt: takenAt,
         paidAt: takenAt,

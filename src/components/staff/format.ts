@@ -31,7 +31,7 @@ export type StaffOrder = {
    *  it as "Arrived late" (sound, Print / Already made) instead of auto-printing it. */
   arrivedLate: boolean
   note: string | null
-  lines: { nameSnapshot: string; unitPriceCents: number; qty: number; isGift: boolean }[]
+  lines: { id: string; menuItemId: string | null; nameSnapshot: string; unitPriceCents: number; qty: number; isGift: boolean }[]
   takenBy: { name: string; role: 'OWNER' | 'CASHIER' | 'WAITER' } | null
   placedAt: string
   paidAt: string | null

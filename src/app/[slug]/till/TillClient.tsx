@@ -6,6 +6,7 @@ import { PrintTicket } from '../../../components/staff/PrintTicket'
 import { QrScanner } from '../../../components/staff/QrScanner'
 import { OfflineStatus } from '../../../components/staff/OfflineStatus'
 import { FailedOrdersPanel } from '../../../components/staff/FailedOrdersPanel'
+import { OrderEditor } from '../../../components/staff/OrderEditor'
 import { SignOutButton } from '../../../components/staff/SignOutButton'
 import { formatCairoTime, formatPrice, takenByLabel, type StaffOrder } from '../../../components/staff/format'
 import { loadSnapshot, saveSnapshot } from '../../../lib/offline/snapshot'
@@ -76,6 +77,7 @@ export function TillClient({
   const [found, setFound] = useState<StaffOrder | null>(null)
   const [lookupMessage, setLookupMessage] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
+  const [editing, setEditing] = useState(false)
   const [lastCounterOrder, setLastCounterOrder] = useState<StaffOrder | null>(null)
   const inputRef = useRef<HTMLInputElement>(null)
 
@@ -218,6 +220,7 @@ export function TillClient({
     if (!text.trim()) return
     setLookupMessage(null)
     setFound(null)
+    setEditing(false)
     try {
       const response = await fetch(`/api/till/lookup?slug=${encodeURIComponent(slug)}&q=${encodeURIComponent(text)}`)
       const body = await response.json()
@@ -436,7 +439,23 @@ export function TillClient({
 
           {lookupMessage && <p className="my-2 text-sm text-amber-200">{lookupMessage}</p>}
 
-          {found && (
+          {found && editing && (
+            <OrderEditor
+              key={found.id + ':' + found.version}
+              order={found}
+              slug={slug}
+              currency={currency}
+              onSaved={(order, message) => {
+                setFound(order)
+                setEditing(false)
+                setLookupMessage(message ?? null)
+                loadRecent()
+              }}
+              onCancel={() => setEditing(false)}
+            />
+          )}
+
+          {found && !editing && (
             <div className="mt-3 rounded border border-white/15 p-3">
               <p className="text-3xl font-bold tracking-wider">{found.code}</p>
               <p className="text-sm text-white/60">{takenByLabel(found)} · {formatCairoTime(found.placedAt)}</p>
@@ -480,6 +499,11 @@ export function TillClient({
                 {found.status === 'PLACED' && (
                   <button type="button" disabled={busy} onClick={() => act('pay')} className="rounded bg-emerald-600 px-4 py-3 font-semibold text-white">
                     Cash taken · {formatPrice(found.totalCents, currency)}
+                  </button>
+                )}
+                {(found.status === 'PLACED' || found.status === 'CLAIMED') && (
+                  <button type="button" disabled={busy} onClick={() => setEditing(true)} className="rounded bg-white/10 px-4 py-3 font-semibold">
+                    Edit
                   </button>
                 )}
                 {found.status === 'PAID' && (
