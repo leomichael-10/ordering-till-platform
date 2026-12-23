@@ -193,6 +193,23 @@ describe('sendQueuedOrders', () => {
     expect(sentBody.requestedCode).toBe('CH-Q1Q1')
   })
 
+  it('resends who actually took the order (B9), unchanged, so the server can refuse it under a different name', async () => {
+    const a = order({ takenByUserId: 'user-sara' })
+    await saveQueuedOrder(a)
+    let sentBody: Record<string, unknown> = {}
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (_url: string, init: { body: string }) => {
+        sentBody = JSON.parse(init.body)
+        return jsonResponse(201, { id: 'x' })
+      })
+    )
+
+    await sendQueuedOrders()
+
+    expect(sentBody.takenByUserId).toBe('user-sara')
+  })
+
   it('silently claims the print job once a queued order already printed locally sends successfully (B8), without touching the collect queue', async () => {
     const a = order({ printedLocally: true })
     await saveQueuedOrder(a)

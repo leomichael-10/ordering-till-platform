@@ -1020,6 +1020,37 @@ describe('a waiter marks their own order picked up (B6)', () => {
   })
 })
 
+describe('orders are never sent as the wrong person (B9)', () => {
+  it('refuses to create an order when whoever is signed in now is not who actually took it', async () => {
+    const item = await firstItem('choco')
+    const omar = await prisma.user.findFirstOrThrow({ where: { username: 'omar' } })
+    const response = await createStaffOrder(
+      jsonRequest('/api/staff/orders', await cookieFor('choco', 'sara'), {
+        slug: 'choco', idempotencyKey: crypto.randomUUID(), lines: [{ menuItemId: item.id, qty: 1 }],
+        takenByUserId: omar.id,
+      })
+    )
+    expect(response.status).toBe(403)
+    const body = await response.json()
+    expect(body.error).toMatch(/signed in/i)
+    expect(body.id).toBeUndefined()
+  })
+
+  it('creates the order normally when the person recorded as having taken it is still the one signed in', async () => {
+    const item = await firstItem('choco')
+    const sara = await prisma.user.findFirstOrThrow({ where: { username: 'sara' } })
+    const response = await createStaffOrder(
+      jsonRequest('/api/staff/orders', await cookieFor('choco', 'sara'), {
+        slug: 'choco', idempotencyKey: crypto.randomUUID(), lines: [{ menuItemId: item.id, qty: 1 }],
+        takenByUserId: sara.id,
+      })
+    )
+    expect(response.status).toBe(201)
+    const body = await response.json()
+    createdOrderIds.push(body.id)
+  })
+})
+
 describe('middleware sends each role to its own screen', () => {
   function requestFor(path: string, cookie: string) {
     const request = new NextRequest(new URL(path, 'http://localhost'))

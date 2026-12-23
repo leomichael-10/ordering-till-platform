@@ -55,6 +55,10 @@ async function runSendLoop(): Promise<SyncOutcome> {
           // The device's own code, already on a ticket it may have printed itself (B8) — kept
           // across every retry so the order the server creates matches that paper ticket.
           ...(order.requestedCode ? { requestedCode: order.requestedCode } : {}),
+          // Whoever actually took it (B9) — kept unchanged across every retry, so the server
+          // can refuse to send it under someone else's name if this device is signed in as a
+          // different person by the time the connection comes back.
+          ...(order.takenByUserId ? { takenByUserId: order.takenByUserId } : {}),
         }),
       })
     } catch {

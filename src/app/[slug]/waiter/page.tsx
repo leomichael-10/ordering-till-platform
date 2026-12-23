@@ -26,6 +26,7 @@ export default async function WaiterPage({ params }: { params: Promise<{ slug: s
   return (
     <WaiterClient
       slug={slug}
+      userId={staff.userId}
       displayName={staff.displayName}
       businessName={account.name}
       currency={account.currency}

@@ -45,12 +45,16 @@ function playLateArrivalSound() {
  */
 export function TillClient({
   slug,
+  userId,
   displayName,
   businessName,
   currency,
   role,
 }: {
   slug: string
+  /** Whoever is signed in right now, recorded on every counter order this device takes so a
+   *  sync retried after a sign-out/sign-in never sends it under a different person's name (B9). */
+  userId: string
   displayName: string
   businessName: string
   currency: string
@@ -476,6 +480,7 @@ export function TillClient({
             compact
             canGift
             takenByName={displayName}
+            takenByUserId={userId}
             onLocalTicketReady={(order) => setPrintQueue((queue) => [...queue, order])}
             onPlaced={(order) => {
               setLastCounterOrder(order)

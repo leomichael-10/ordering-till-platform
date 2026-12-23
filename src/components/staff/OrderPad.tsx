@@ -24,6 +24,7 @@ export function OrderPad({
   canGift = false,
   immediatePay = true,
   takenByName,
+  takenByUserId,
   onLocalTicketReady,
 }: {
   slug: string
@@ -36,6 +37,10 @@ export function OrderPad({
   immediatePay?: boolean
   /** The signed-in staff member's display name, for a locally-printed ticket's "Counter: ..." line. */
   takenByName?: string
+  /** Whoever is signed in right now. Carried with the order into the queue and every resend,
+   *  so if this device is later signed in as someone else before the order ever reaches the
+   *  server, the server holds it rather than sending it under the wrong name (B9). */
+  takenByUserId?: string
   /** A till laptop passes this to print a counter order's ticket on itself at once, from the
    *  device's own numbers, with no need to wait for the server or for another till's poll
    *  (B8). Only called for an immediatePay order, and only once per submission. */
@@ -185,6 +190,7 @@ export function OrderPad({
       idempotencyKey, slug, lines: linesWithNames, staffDiscount, queuedAt: takenAt,
       eventId: eventId ?? undefined, offlineTotalCents: subtotal,
       ...(requestedCode ? { requestedCode, printedLocally: true } : {}),
+      ...(takenByUserId ? { takenByUserId } : {}),
     })
     try {
       const response = await fetch('/api/staff/orders', {
@@ -194,6 +200,7 @@ export function OrderPad({
           slug, idempotencyKey, lines, staffDiscount, takenAt,
           ...(eventId ? { eventId } : {}), offlineTotalCents: subtotal,
           ...(requestedCode ? { requestedCode } : {}),
+          ...(takenByUserId ? { takenByUserId } : {}),
         }),
       })
       const body = await response.json()

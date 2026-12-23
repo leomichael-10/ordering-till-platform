@@ -26,6 +26,7 @@ export default async function TillPage({ params }: { params: Promise<{ slug: str
   return (
     <TillClient
       slug={slug}
+      userId={staff.userId}
       displayName={staff.displayName}
       businessName={account.name}
       currency={account.currency}

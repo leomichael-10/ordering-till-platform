@@ -35,6 +35,12 @@ export async function POST(request: Request) {
     takenAt?: unknown
     /** The subtotal shown to staff on the device, before it ever reached the server (B5). */
     offlineTotalCents?: unknown
+    /** Who was actually signed in on the device when this order was taken, if it sat in an
+     *  offline queue before this request was made (B9). Checked against whoever is signed in
+     *  NOW: if a different person has since signed in on the same device, the order is held
+     *  rather than silently sent under their name — it is sent once the original person signs
+     *  back in. Omitted by any caller that isn't the staff order pad (nothing to check then). */
+    takenByUserId?: unknown
   }>(request)
   if (!body) {
     return NextResponse.json({ error: 'Malformed request body' }, { status: 400 })
@@ -58,9 +64,16 @@ export async function POST(request: Request) {
     (body.requestedCode !== undefined && typeof body.requestedCode !== 'string') ||
     (body.eventId !== undefined && typeof body.eventId !== 'string') ||
     (body.takenAt !== undefined && typeof body.takenAt !== 'string') ||
-    (body.offlineTotalCents !== undefined && (!Number.isInteger(body.offlineTotalCents) || (body.offlineTotalCents as number) < 0))
+    (body.offlineTotalCents !== undefined && (!Number.isInteger(body.offlineTotalCents) || (body.offlineTotalCents as number) < 0)) ||
+    (body.takenByUserId !== undefined && typeof body.takenByUserId !== 'string')
   ) {
     return NextResponse.json({ error: 'Missing or invalid fields' }, { status: 400 })
+  }
+  if (body.takenByUserId !== undefined && body.takenByUserId !== staff.userId) {
+    return NextResponse.json(
+      { error: 'Someone else is signed in now. This order will send once the person who took it signs back in.' },
+      { status: 403 }
+    )
   }
   const staffDiscount = body.staffDiscount === true
   const requestedCode = body.requestedCode as string | undefined

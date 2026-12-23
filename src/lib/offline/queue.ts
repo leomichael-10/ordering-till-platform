@@ -31,6 +31,10 @@ export type QueuedStaffOrder = {
    *  before it ever reached the server (B8). Once it does reach the server, sync silently
    *  claims the print job so no till — this one or another — ever prints a second ticket. */
   printedLocally?: boolean
+  /** Whoever was actually signed in on this device when the order was taken (B9). Resent on
+   *  every retry, unchanged: the server holds the order rather than sending it under a
+   *  different person's name if someone else has since signed in on the same device. */
+  takenByUserId?: string
   /** The subtotal shown to staff before this order ever reached the server (B5's drift flag). */
   offlineTotalCents?: number
   /** Set when the server has definitely rejected this order (not a connectivity problem). It

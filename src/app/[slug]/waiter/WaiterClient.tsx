@@ -20,6 +20,7 @@ type Tab = 'new' | 'mine'
  */
 export function WaiterClient({
   slug,
+  userId,
   displayName,
   businessName,
   currency,
@@ -27,6 +28,9 @@ export function WaiterClient({
   immediatePay = false,
 }: {
   slug: string
+  /** Whoever is signed in right now, recorded on every order this device takes so a sync
+   *  retried after a sign-out/sign-in never sends it under a different person's name (B9). */
+  userId: string
   displayName: string
   businessName: string
   currency: string
@@ -205,6 +209,7 @@ export function WaiterClient({
             currency={currency}
             canGift={canGift}
             immediatePay={immediatePay}
+            takenByUserId={userId}
             onPlaced={(order) => {
               setConfirmed(order)
               loadProgress()
