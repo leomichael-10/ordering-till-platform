@@ -2,10 +2,11 @@ import { NextResponse } from 'next/server'
 import { prisma } from '../../../../lib/prisma'
 import { requireOwner, readSessionCookie } from '../../../../lib/auth'
 import { staffAuthErrorResponse as errorResponse } from '../../../../lib/apiErrors'
-import { accountBusinessDay } from '../../../../lib/cairoDay'
+import { accountBusinessDay, dayRangeForLabel } from '../../../../lib/cairoDay'
+import { dayReport } from '../../../../lib/dayReport'
 import { businessStats } from '../../../../lib/staffStats'
 
-/** Sales and per-staff figures for the owner: today (Cairo) or the current event. */
+/** Sales and per-staff figures for the owner: today (Cairo), the current event, or any day's full report (D3). */
 export async function GET(request: Request) {
   const url = new URL(request.url)
   const slug = url.searchParams.get('slug')
@@ -18,6 +19,13 @@ export async function GET(request: Request) {
     owner = await requireOwner(readSessionCookie(request), slug)
   } catch (error) {
     return errorResponse(error)
+  }
+
+  if (url.searchParams.get('period') === 'day') {
+    const account = await prisma.account.findUniqueOrThrow({ where: { id: owner.accountId }, select: { dayStartHour: true } })
+    const range = dayRangeForLabel(url.searchParams.get('day') ?? '', account.dayStartHour)
+    if (!range) return NextResponse.json({ error: 'day must be a date like 2026-12-22' }, { status: 400 })
+    return NextResponse.json({ period: 'day', day: range.label, report: await dayReport(owner.accountId, range) })
   }
 
   const period = url.searchParams.get('period') === 'event' ? 'event' : 'today'

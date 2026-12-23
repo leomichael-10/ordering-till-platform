@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react'
 import { useAdminError } from '../AdminShell'
 import { formatPrice } from '../../../../components/staff/format'
 import { ROLE_LABELS } from '../../../../lib/roles'
+import { DayReportView } from './DayReportView'
 
 type StaffRow = {
   userId: string
@@ -35,7 +36,7 @@ type Report = {
 
 export function ReportClient({ slug, currency }: { slug: string; currency: string }) {
   const setError = useAdminError()
-  const [period, setPeriod] = useState<'today' | 'event'>('today')
+  const [period, setPeriod] = useState<'today' | 'event' | 'day'>('today')
   const [report, setReport] = useState<Report | null>(null)
   const [loading, setLoading] = useState(true)
 
@@ -52,6 +53,7 @@ export function ReportClient({ slug, currency }: { slug: string; currency: strin
   }
 
   useEffect(() => {
+    if (period === 'day') return
     load(period)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [period])
@@ -61,19 +63,21 @@ export function ReportClient({ slug, currency }: { slug: string; currency: strin
       <div className="mb-4 flex items-center justify-between gap-3">
         <h1 className="text-xl font-semibold">Report</h1>
         <div className="flex gap-2 text-sm">
-          {(['today', 'event'] as const).map((value) => (
+          {(['today', 'event', 'day'] as const).map((value) => (
             <button
               key={value}
               onClick={() => setPeriod(value)}
               className={`rounded px-3 py-1.5 ${period === value ? 'bg-foreground text-background' : 'border border-black/20 dark:border-white/20'}`}
             >
-              {value === 'today' ? 'Today' : 'Current event'}
+              {value === 'today' ? 'Today' : value === 'event' ? 'Current event' : 'Any day'}
             </button>
           ))}
         </div>
       </div>
 
-      {loading || !report ? (
+      {period === 'day' ? (
+        <DayReportView slug={slug} currency={currency} initialDay={report?.day ?? ''} />
+      ) : loading || !report ? (
         <p className="text-sm text-black/60 dark:text-white/60">Loading…</p>
       ) : (
         <>
