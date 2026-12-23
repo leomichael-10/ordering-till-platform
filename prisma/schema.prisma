@@ -150,6 +150,9 @@ model Order {
   // non-null value as a fresh, one-shot print job alongside the normal "first print" one;
   // claiming it (same printed-claim mechanism) clears it back to null.
   reprintReason     String?
+  // The key the till sent with its winning print claim (first print or reprint), so a retry of
+  // that same claim after a lost answer still gets print:true and the ticket is never skipped (C8).
+  printClaimKey     String?
   // The staff member who rang the order up (a waiter at a table or a cashier at the counter).
   // Null means the customer placed it themselves on /[slug]. Per-staff sales, and any future
   // daily target, are counted on this column.

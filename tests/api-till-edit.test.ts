@@ -174,3 +174,28 @@ describe('pay recomputes totals (C5)', () => {
     expect(body.subtotalCents).toBe(order.subtotalCents)
   })
 })
+
+describe('print claims survive a lost answer (C8)', () => {
+  it('answers print:true again to the same claim key, and print:false to any other', async () => {
+    const order = await waiterOrder()
+    const omar = await cookieFor('choco', 'omar')
+    const claim = async (claimKey?: string) =>
+      (await (await markPrinted(request(`/api/till/orders/${order.id}/printed`, omar, { slug: 'choco', ...(claimKey ? { claimKey } : {}) }), idParams(order.id))).json()).print
+    expect(await claim('key-1')).toBe(true)
+    expect(await claim('key-1')).toBe(true)
+    expect(await claim('key-2')).toBe(false)
+    expect(await claim()).toBe(false)
+  })
+
+  it('does the same for a reprint job', async () => {
+    const order = await waiterOrder()
+    const omar = await cookieFor('choco', 'omar')
+    const claim = async (claimKey: string) =>
+      (await (await markPrinted(request(`/api/till/orders/${order.id}/printed`, omar, { slug: 'choco', claimKey }), idParams(order.id))).json()).print
+    expect(await claim('first')).toBe(true)
+    await edit(order.id, { version: order.version, lines: [{ lineId: order.lines[0].id, qty: 7, isGift: false }] })
+    expect(await claim('reprint')).toBe(true)
+    expect(await claim('reprint')).toBe(true)
+    expect(await claim('other')).toBe(false)
+  })
+})

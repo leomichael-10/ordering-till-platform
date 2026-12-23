@@ -11,9 +11,12 @@ import { SignOutButton } from '../../../components/staff/SignOutButton'
 import { formatCairoTime, formatPrice, takenByLabel, type StaffOrder } from '../../../components/staff/format'
 import { loadSnapshot, saveSnapshot } from '../../../lib/offline/snapshot'
 import { useOfflineSync } from '../../../lib/offline/useOfflineSync'
+import { createPrintPoller } from '../../../lib/printPoller'
 import { removeQueuedTillAction, saveQueuedTillAction } from '../../../lib/offline/tillActionQueue'
 
 const PRINT_POLL_MS = 3000
+
+type PrintJob = { order: StaffOrder; manual: boolean }
 const LIST_POLL_MS = 5000
 
 /** A short alert beep for an order that just arrived late (B7) — synthesized, so it needs no
@@ -64,9 +67,14 @@ export function TillClient({
 }) {
   const printerKey = `till-printer:${slug}`
   const [printerOn, setPrinterOn] = useState(false)
-  const [printQueue, setPrintQueue] = useState<StaffOrder[]>([])
+  // Tickets waiting to print. Claimed ones are kept on this device until printed, even across a
+  // reload or while printing is switched off (C8); a manual "Print again" prints regardless.
+  const [printQueue, setPrintQueue] = useState<PrintJob[]>([])
   const [printing, setPrinting] = useState<StaffOrder | null>(null)
-  const claimedRef = useRef(new Set<string>())
+  const pendingKey = `till-print-pending:${slug}`
+  const lateBusyRef = useRef(new Set<string>())
+  const lateKeysRef = useRef(new Map<string, string>())
+  const printingManual = useRef(false)
   const seenLateArrivalsRef = useRef(new Set<string>())
 
   const [offline, setOffline] = useState(false)
@@ -84,6 +92,23 @@ export function TillClient({
   useEffect(() => {
     setPrinterOn(window.localStorage.getItem(printerKey) === '1')
   }, [printerKey])
+
+  const [pendingLoaded, setPendingLoaded] = useState(false)
+  useEffect(() => {
+    try {
+      const saved = JSON.parse(window.localStorage.getItem(pendingKey) ?? '[]') as StaffOrder[]
+      if (saved.length > 0) setPrintQueue((queue) => [...saved.map((order) => ({ order, manual: false })), ...queue])
+    } catch {
+      // A corrupt entry is ignored; the server still has every unclaimed job.
+    }
+    setPendingLoaded(true)
+  }, [pendingKey])
+
+  useEffect(() => {
+    if (!pendingLoaded) return
+    const claimed = [...(printing && !printingManual.current ? [printing] : []), ...printQueue.filter((job) => !job.manual).map((job) => job.order)]
+    window.localStorage.setItem(pendingKey, JSON.stringify(claimed))
+  }, [printQueue, printing, pendingKey, pendingLoaded])
 
   function togglePrinter() {
     const next = !printerOn
@@ -121,50 +146,46 @@ export function TillClient({
   // Claims the right to resolve one order's print job (a first print, or a reprint). Shared by
   // the auto-print poller below and the Arrived-late buttons (B7): only the caller that gets
   // print:true back should ever push it onto the print queue.
+  // Throws when there is no definite answer (network, timeout, server error), so the caller can
+  // retry with the same key (C8).
   const claimPrintJob = useCallback(
-    async (orderId: string): Promise<boolean> => {
-      try {
-        const claim = await fetch(`/api/till/orders/${orderId}/printed`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ slug }),
-        })
-        if (!claim.ok) return false
-        return ((await claim.json()) as { print: boolean }).print
-      } catch {
-        return false
-      }
+    async (orderId: string, claimKey: string): Promise<boolean> => {
+      const claim = await fetch(`/api/till/orders/${orderId}/printed`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ slug, claimKey }),
+        signal: AbortSignal.timeout(8000),
+      })
+      if (claim.status >= 500) throw new Error(`Server error (${claim.status})`)
+      if (!claim.ok) return false
+      return ((await claim.json()) as { print: boolean }).print
     },
     [slug]
   )
 
+  const printerOnRef = useRef(printerOn)
+  printerOnRef.current = printerOn
+  const pollerRef = useRef<ReturnType<typeof createPrintPoller<StaffOrder>> | null>(null)
+  if (pollerRef.current === null) {
+    pollerRef.current = createPrintPoller<StaffOrder>({
+      fetchQueue: async () => {
+        const response = await fetch(`/api/till/print-queue?slug=${encodeURIComponent(slug)}`, { signal: AbortSignal.timeout(8000) })
+        if (!response.ok) throw new Error()
+        return ((await response.json()) as { orders: StaffOrder[] }).orders
+      },
+      claim: (orderId, claimKey) => claimPrintJob(orderId, claimKey),
+      onClaimed: (order) => setPrintQueue((queue) => [...queue, { order, manual: false }]),
+    })
+  }
+
   // --- Automatic printing -------------------------------------------------------------
   useEffect(() => {
     if (!printerOn) return
-    let cancelled = false
-
-    async function poll() {
-      try {
-        const response = await fetch(`/api/till/print-queue?slug=${encodeURIComponent(slug)}`)
-        if (!response.ok) return
-        const { orders } = (await response.json()) as { orders: StaffOrder[] }
-        for (const order of orders) {
-          if (cancelled || claimedRef.current.has(order.id)) continue
-          claimedRef.current.add(order.id)
-          if (await claimPrintJob(order.id)) setPrintQueue((queue) => [...queue, order])
-        }
-      } catch {
-        // Offline: the orders stay unprinted on the server and are picked up on the next poll.
-      }
-    }
-
+    const poll = () => pollerRef.current?.poll(() => printerOnRef.current)
     poll()
     const timer = setInterval(poll, PRINT_POLL_MS)
-    return () => {
-      cancelled = true
-      clearInterval(timer)
-    }
-  }, [printerOn, slug, claimPrintJob])
+    return () => clearInterval(timer)
+  }, [printerOn])
 
   // --- Arrived-late orders (B7): need a staff decision instead of auto-printing -------
   const lateArrivals = recent.filter((o) => o.arrivedLate && !o.printedAt && !o.collectedAt && o.status !== 'CANCELLED')
@@ -177,27 +198,33 @@ export function TillClient({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [lateArrivals.map((o) => o.id).join(',')])
 
-  async function printLateArrival(order: StaffOrder) {
-    if (claimedRef.current.has(order.id)) return
-    claimedRef.current.add(order.id)
-    if (await claimPrintJob(order.id)) setPrintQueue((queue) => [...queue, order])
-    else loadRecent()
-  }
-
-  async function dismissLateArrival(order: StaffOrder) {
-    // "Already made": claims the same print job so it never reappears, but no ticket prints —
-    // the drinks were already handled without one.
-    if (claimedRef.current.has(order.id)) return
-    claimedRef.current.add(order.id)
-    await claimPrintJob(order.id)
-    loadRecent()
+  // The late-arrival buttons: a tap that gets no answer can simply be tapped again (C8).
+  async function resolveLateArrival(order: StaffOrder, print: boolean) {
+    if (lateBusyRef.current.has(order.id)) return
+    lateBusyRef.current.add(order.id)
+    try {
+      const key = lateKeysRef.current.get(order.id) ?? crypto.randomUUID()
+      lateKeysRef.current.set(order.id, key)
+      const won = await claimPrintJob(order.id, key)
+      lateKeysRef.current.delete(order.id)
+      // "Already made" claims the same job so it never reappears, but prints nothing.
+      if (won && print) setPrintQueue((queue) => [...queue, { order, manual: false }])
+      loadRecent()
+    } catch {
+      setLookupMessage('No answer from the server. Tap again.')
+    } finally {
+      lateBusyRef.current.delete(order.id)
+    }
   }
 
   useEffect(() => {
     if (printing || printQueue.length === 0) return
-    setPrinting(printQueue[0])
+    const next = printQueue[0]
+    if (!next.manual && !printerOn) return
+    printingManual.current = next.manual
+    setPrinting(next.order)
     setPrintQueue((queue) => queue.slice(1))
-  }, [printing, printQueue])
+  }, [printing, printQueue, printerOn])
 
   useEffect(() => {
     if (!printing) return
@@ -212,7 +239,7 @@ export function TillClient({
   }, [printing, loadRecent])
 
   function printAgain(order: StaffOrder) {
-    setPrintQueue((queue) => [...queue, order])
+    setPrintQueue((queue) => [{ order, manual: true }, ...queue])
   }
 
   // --- Scan / look up -----------------------------------------------------------------
@@ -370,6 +397,11 @@ export function TillClient({
         </div>
       </header>
       {offline && <p className="mb-3 rounded bg-amber-500/20 p-2 text-sm text-amber-200">Offline. Reconnecting…</p>}
+      {!printerOn && printQueue.some((job) => !job.manual) && (
+        <p className="mb-3 rounded bg-amber-500/20 p-2 text-sm text-amber-200">
+          {printQueue.filter((job) => !job.manual).length} ticket(s) claimed by this laptop are waiting to print. Turn printing on to print them.
+        </p>
+      )}
       <FailedOrdersPanel
         orders={offlineSync.pending.filter((order) => order.lastError)}
         collects={offlineSync.pendingCollects.filter((c) => c.lastError)}
@@ -393,14 +425,14 @@ export function TillClient({
                 <div className="flex gap-2">
                   <button
                     type="button"
-                    onClick={() => printLateArrival(order)}
+                    onClick={() => resolveLateArrival(order, true)}
                     className="rounded bg-white px-3 py-2 text-sm font-semibold text-black"
                   >
                     Print
                   </button>
                   <button
                     type="button"
-                    onClick={() => dismissLateArrival(order)}
+                    onClick={() => resolveLateArrival(order, false)}
                     className="rounded bg-white/15 px-3 py-2 text-sm font-semibold text-white"
                   >
                     Already made
@@ -545,7 +577,7 @@ export function TillClient({
             canGift
             takenByName={displayName}
             takenByUserId={userId}
-            onLocalTicketReady={(order) => setPrintQueue((queue) => [...queue, order])}
+            onLocalTicketReady={(order) => setPrintQueue((queue) => [...queue, { order, manual: true }])}
             onPlaced={(order) => {
               setLastCounterOrder(order)
               loadRecent()
