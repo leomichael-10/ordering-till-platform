@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from 'react'
 import { useRouter } from 'next/navigation'
 import { AuthCard, authButtonClass, authErrorClass, authFieldClass, authLabelClass } from '../../components/auth/AuthCard'
 import { slugify } from '../../lib/slugify'
+import { MIN_PASSWORD_LENGTH, needsEnglishLink, nextSlugState, passwordProblem, signupErrorMessage, siteAddressPrefix } from '../../lib/signupForm'
 
 type SlugStatus = 'idle' | 'checking' | 'available' | 'taken' | 'invalid'
 
@@ -18,15 +19,19 @@ export default function SignupPage() {
   const [inviteCode, setInviteCode] = useState('')
   const [error, setError] = useState<string | null>(null)
   const [submitting, setSubmitting] = useState(false)
+  const [sitePrefix, setSitePrefix] = useState(() => siteAddressPrefix(process.env.NEXT_PUBLIC_BASE_URL ?? ''))
 
-  // Auto-fill the slug from the business name until the owner edits it directly. A name with
-  // no latin letters or digits (e.g. written only in Arabic) slugifies to '', so it is left
-  // for the owner to type by hand instead of silently filling in something unusable.
   useEffect(() => {
-    if (slugTouched) return
-    const generated = slugify(businessName)
-    if (generated) setSlug(generated)
-  }, [businessName, slugTouched])
+    setSitePrefix(siteAddressPrefix(window.location.origin))
+  }, [])
+
+  // The link follows the name until the owner edits it; clearing the name clears the link (E5).
+  function changeBusinessName(name: string) {
+    setBusinessName(name)
+    const next = nextSlugState(name, { slug, touched: slugTouched })
+    setSlug(next.slug)
+    setSlugTouched(next.touched)
+  }
 
   const checkId = useRef(0)
   useEffect(() => {
@@ -55,6 +60,11 @@ export default function SignupPage() {
 
   async function handleSubmit(event: React.FormEvent) {
     event.preventDefault()
+    const problem = passwordProblem(password)
+    if (problem) {
+      setError(problem)
+      return
+    }
     setSubmitting(true)
     setError(null)
 
@@ -76,16 +86,9 @@ export default function SignupPage() {
         return
       }
 
-      if (response.status === 409) {
-        setError('That business name is taken.')
-      } else if (response.status === 401) {
-        setError('Invalid invite code.')
-      } else if (response.status === 429) {
-        setError('Too many attempts. Please wait a bit and try again.')
-      } else {
-        const body = (await response.json().catch(() => null)) as { error?: string } | null
-        setError(body?.error ?? 'Could not create your account.')
-      }
+      const body = (await response.json().catch(() => null)) as { error?: string } | null
+      if (response.status === 409) setSlugStatus('taken')
+      setError(signupErrorMessage(response.status, body))
     } catch {
       setError('No connection. Nothing was created. Please try again.')
     } finally {
@@ -100,7 +103,7 @@ export default function SignupPage() {
           Business name
           <input
             value={businessName}
-            onChange={(e) => setBusinessName(e.target.value)}
+            onChange={(e) => changeBusinessName(e.target.value)}
             required
             className={authFieldClass}
           />
@@ -108,7 +111,7 @@ export default function SignupPage() {
         <label className={authLabelClass}>
           Web address
           <div className="mt-1 flex items-center gap-1 text-sm text-black/60 dark:text-white/60">
-            <span>yourapp.com/</span>
+            <span data-testid="site-prefix">{sitePrefix}</span>
             <input
               value={slug}
               onChange={(e) => {
@@ -122,8 +125,13 @@ export default function SignupPage() {
           <p className="mt-1 text-xs">
             {slugStatus === 'checking' && <span className="text-black/50 dark:text-white/50">Checking…</span>}
             {slugStatus === 'available' && <span className="text-green-700 dark:text-green-400">Available</span>}
-            {slugStatus === 'taken' && <span className="text-red-700 dark:text-red-400">Already taken</span>}
+            {slugStatus === 'taken' && <span className="text-red-700 dark:text-red-400">That link is taken</span>}
           </p>
+          {needsEnglishLink(businessName, slug) && (
+            <p className="mt-1 text-xs text-amber-800 dark:text-amber-300">
+              Your name has no English letters. Type a link in English letters or numbers, like my-cafe.
+            </p>
+          )}
         </label>
         <label className={authLabelClass}>
           Owner username
@@ -136,8 +144,12 @@ export default function SignupPage() {
             value={password}
             onChange={(e) => setPassword(e.target.value)}
             required
+            aria-describedby="password-rules"
             className={authFieldClass}
           />
+          <span id="password-rules" className="mt-1 block text-xs text-black/60 dark:text-white/60">
+            At least {MIN_PASSWORD_LENGTH} characters. Keep it safe: there is no reset by email yet, so a locked-out owner must contact support.
+          </span>
         </label>
         <label className={authLabelClass}>
           Invite code

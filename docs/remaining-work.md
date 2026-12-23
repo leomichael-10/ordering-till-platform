@@ -109,7 +109,8 @@ Sign-out, `mustChangePassword` in the API, `/api/session/refresh`, rate limits, 
   Proof: tests/menu-groups.test.ts (`groupMenu (E3)`, `currentOrderLines (E3)`); e2e/customer.spec.ts (steppers + current order, pills, refresh on focus).
 - [x] **E4. Cart.** Retry when the menu fails, a clear message when ordering is closed, and name the drinks that were removed or are sold out.
   Proof: tests/cart.test.ts (`checkCart (E4)`); tests/api-b-orders.test.ts (closed: true); e2e/customer.spec.ts (3 E4 tests: Try again, closed message keeps cart, sold-out named).
-- [ ] **E5. Signup.** Show the real site address instead of `yourapp.com/`. Say "That link is taken" on a 409. Show the 8-character rule and that a locked-out owner cannot reset by email yet. Ask for an English link when the name is only Arabic. Clear the link when the name is cleared.
+- [x] **E5. Signup.** Show the real site address instead of `yourapp.com/`. Say "That link is taken" on a 409. Show the 8-character rule and that a locked-out owner cannot reset by email yet. Ask for an English link when the name is only Arabic. Clear the link when the name is cleared.
+  Proof: tests/signup-form.test.ts (7, `signup form (E5)`); e2e/signup.spec.ts (2: real address, link cleared, Arabic hint, 8-char rule, real 409 "That link is taken").
 - [ ] **E6. Staff roles.** The owner can change a person's role on the Staff screen.
 - [x] **E7. Build and migrations.** Run `prisma migrate deploy` only when `VERCEL_ENV` is `production`, or for a preview with its own configured database. Tell me which Preview variables to add in Vercel.
   Proof: tests/build-migrate.test.ts (`shouldMigrate (E7)`); `npm run build` = scripts/build.mjs. Vercel Preview vars: `DATABASE_URL`, `DIRECT_URL` (a preview Neon branch), `MIGRATE_ON_PREVIEW=1`, `PRODUCTION_DB_ENDPOINT=ep-jolly-lab-beh3h3pg`, plus `SESSION_SECRET`, `NEXT_PUBLIC_BASE_URL`, `INVITE_CODE`.
