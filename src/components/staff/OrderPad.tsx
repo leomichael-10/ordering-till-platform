@@ -6,6 +6,7 @@ import { removeQueuedOrder, requestPersistentStorage, saveQueuedOrder } from '..
 import { loadSnapshot, saveSnapshot } from '../../lib/offline/snapshot'
 import { generateDeviceCode } from '../../lib/offline/deviceCode'
 import { computeTotals } from '../../lib/totals'
+import { ChangeCalculator } from './ChangeCalculator'
 import { cartToOrderLines, changeCartQty, changeGiftQty, type GiftCartLine } from '../../lib/giftSplit'
 
 type MenuItem = { id: string; name: string; category: string | null; priceCents: number; available: boolean }
@@ -311,6 +312,8 @@ export function OrderPad({
           <dt className="font-bold">Total</dt><dd className="text-right font-bold">{formatPrice(totals.totalCents, currency)}</dd>
         </dl>
       )}
+
+      {immediatePay && lines.length > 0 && <ChangeCalculator totalCents={totals.totalCents} currency={currency} />}
 
       {error && <p role="alert" className="mb-3 text-sm text-red-400">{error}</p>}
 

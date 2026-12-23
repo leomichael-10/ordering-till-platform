@@ -70,3 +70,20 @@ test('an unpaid order can be voided without a reason, and Keep the order changes
   expect((await db.order.findUniqueOrThrow({ where: { id: order.id } })).cancelReason).toBeNull()
 })
 
+
+test('cash received shows the change and is never sent (C11)', async ({ page }) => {
+  const order = await makeOrder()
+  await signIn(page, CASHIER)
+  await find(page, order.code)
+
+  const received = (order.totalCents + 5500) / 100
+  await page.getByLabel('Cash received').fill(String(received))
+  await expect(page.getByRole('status').filter({ hasText: 'Change' })).toHaveText('Change 55.00 EGP')
+
+  const payRequest = page.waitForRequest((request) => request.url().includes(`/api/till/orders/${order.id}/pay`))
+  await page.getByRole('button', { name: /^Cash taken · / }).first().click()
+  const body = (await payRequest).postData() ?? ''
+  expect(body).not.toContain(String(received))
+  expect(Object.keys(JSON.parse(body)).sort()).toEqual(['expectedTotalCents', 'slug', 'tappedByUserId', 'version'])
+  await expect.poll(async () => (await db.order.findUniqueOrThrow({ where: { id: order.id } })).status).toBe('PAID')
+})

@@ -15,3 +15,10 @@ export function parseMoneyToCents(text: string): number | null {
   const [whole, fraction = ''] = clean.split('.')
   return Number(whole) * 100 + Number(fraction.padEnd(2, '0'))
 }
+
+/** C11: the change for cash received; shown only, never stored. */
+export function changeDue(totalCents: number, receivedText: string): { kind: 'change' | 'short'; cents: number } | null {
+  const received = parseMoneyToCents(receivedText)
+  if (received === null) return null
+  return received >= totalCents ? { kind: 'change', cents: received - totalCents } : { kind: 'short', cents: totalCents - received }
+}

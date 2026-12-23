@@ -83,7 +83,8 @@ Sign-out, `mustChangePassword` in the API, `/api/session/refresh`, rate limits, 
   Proof: tests/print-ticket.test.ts (`ticketModel (C9)`); e2e/print.spec.ts (15 lines, Arabic, 74 mm, no overflow; screenshot casheir-screenshots/c9-ticket-80mm-15-lines-arabic.png). Also: embedded test Postgres now UTF-8.
 - [x] **C10. Void.** Reason required for paid orders, optional for unpaid ones. A proper dialog, away from the Paid button.
   Proof: tests/staff-roles.test.ts (`refuses to void a paid order without a reason (C10)`, `voids an unpaid order without a reason (C10)`); tests/void-rules.test.ts; e2e/till.spec.ts (dialog, 24px+ below Cash taken). src/components/ui/Dialog.tsx, VoidDialog.tsx.
-- [ ] **C11. Change calculator.** Optional "Cash received" that shows the change. Not stored.
+- [x] **C11. Change calculator.** Optional "Cash received" that shows the change. Not stored.
+  Proof: tests/money.test.ts (`changeDue (C11)`); e2e/till.spec.ts (`cash received shows the change and is never sent (C11)`). On the pay card, counter pad and waiter group pay.
 - [ ] **C12. Menu refresh and session.** The staff menu refreshes every 30 seconds without losing the cart and names removed drinks. Every 401 leads to sign-in without losing orders.
 
 ## Part D: Daily closing and report

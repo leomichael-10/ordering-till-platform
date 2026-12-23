@@ -5,6 +5,7 @@ import { OrderPad } from '../../../components/staff/OrderPad'
 import { PrintTicket } from '../../../components/staff/PrintTicket'
 import { QrScanner } from '../../../components/staff/QrScanner'
 import { VoidDialog } from '../../../components/staff/VoidDialog'
+import { ChangeCalculator } from '../../../components/staff/ChangeCalculator'
 import { detectCamera, shouldOfferScan, WIDE_SCREEN_QUERY } from '../../../lib/qrDecoder'
 import { OfflineStatus } from '../../../components/staff/OfflineStatus'
 import { FailedOrdersPanel } from '../../../components/staff/FailedOrdersPanel'
@@ -650,6 +651,7 @@ export function TillClient({
                   Scan next
                 </button>
               )}
+              {found.status === 'PLACED' && <ChangeCalculator key={found.id} totalCents={found.totalCents} currency={currency} />}
               <div className="flex flex-wrap gap-2">
                 {!found.collectedAt && (found.status === 'PAID' || (found.status === 'PLACED' && found.takenBy?.role === 'WAITER')) && (
                   <button type="button" disabled={busy} onClick={() => act('hand-over')} className="rounded bg-emerald-600 px-4 py-3 font-semibold text-white">
@@ -747,6 +749,7 @@ export function TillClient({
                       Cash taken · {formatPrice(selectedOf(waiter).reduce((sum, order) => sum + order.totalCents, 0), currency)} ({selectedOf(waiter).length})
                     </button>
                   </div>
+                  <ChangeCalculator totalCents={selectedOf(waiter).reduce((sum, order) => sum + order.totalCents, 0)} currency={currency} />
                   <ul className="mt-2 space-y-1">
                     {waiter.orders.map((order) => (
                       <li key={order.id} className="flex items-center gap-2">
