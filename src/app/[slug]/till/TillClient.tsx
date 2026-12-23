@@ -5,6 +5,7 @@ import { OrderPad } from '../../../components/staff/OrderPad'
 import { PrintTicket } from '../../../components/staff/PrintTicket'
 import { QrScanner } from '../../../components/staff/QrScanner'
 import { OfflineStatus } from '../../../components/staff/OfflineStatus'
+import { FailedOrdersPanel } from '../../../components/staff/FailedOrdersPanel'
 import { SignOutButton } from '../../../components/staff/SignOutButton'
 import { formatCairoTime, formatPrice, takenByLabel, type StaffOrder } from '../../../components/staff/format'
 import { loadSnapshot, saveSnapshot } from '../../../lib/offline/snapshot'
@@ -339,6 +340,11 @@ export function TillClient({
         </div>
       </header>
       {offline && <p className="mb-3 rounded bg-amber-500/20 p-2 text-sm text-amber-200">Offline. Reconnecting…</p>}
+      <FailedOrdersPanel
+        orders={offlineSync.pending.filter((order) => order.lastError)}
+        currency={currency}
+        onRetry={offlineSync.refresh}
+      />
 
       {lateArrivals.length > 0 && (
         <ul className="mb-4 space-y-2">

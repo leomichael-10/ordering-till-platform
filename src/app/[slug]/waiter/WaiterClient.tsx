@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useState } from 'react'
 import { OfflineStatus } from '../../../components/staff/OfflineStatus'
+import { FailedOrdersPanel } from '../../../components/staff/FailedOrdersPanel'
 import { OrderPad } from '../../../components/staff/OrderPad'
 import { SignOutButton } from '../../../components/staff/SignOutButton'
 import { formatCairoTime, formatPrice, type StaffOrder } from '../../../components/staff/format'
@@ -146,6 +147,8 @@ export function WaiterClient({
           <SignOutButton slug={slug} className="rounded px-3 py-2 text-sm text-white/60 underline" />
         </div>
       </header>
+
+      <FailedOrdersPanel orders={pending.filter((order) => order.lastError)} currency={currency} onRetry={refresh} />
 
       <div className="mb-4 flex gap-1 rounded bg-white/5 p-1">
         <button
