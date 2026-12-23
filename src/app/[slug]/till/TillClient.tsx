@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { OrderPad } from '../../../components/staff/OrderPad'
 import { PrintTicket } from '../../../components/staff/PrintTicket'
 import { QrScanner } from '../../../components/staff/QrScanner'
+import { VoidDialog } from '../../../components/staff/VoidDialog'
 import { detectCamera, shouldOfferScan, WIDE_SCREEN_QUERY } from '../../../lib/qrDecoder'
 import { OfflineStatus } from '../../../components/staff/OfflineStatus'
 import { FailedOrdersPanel } from '../../../components/staff/FailedOrdersPanel'
@@ -108,6 +109,7 @@ export function TillClient({
   const [lookupMessage, setLookupMessage] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const [editing, setEditing] = useState(false)
+  const [voiding, setVoiding] = useState(false)
   const [lastCounterOrder, setLastCounterOrder] = useState<StaffOrder | null>(null)
   const inputRef = useRef<HTMLInputElement>(null)
 
@@ -466,14 +468,7 @@ export function TillClient({
 
   function startVoid() {
     if (!found || busy) return
-    const reason = window.prompt('Reason for voiding this order:')
-    if (reason === null) return
-    const trimmed = reason.trim()
-    if (!trimmed) {
-      setLookupMessage('A reason is required to void an order.')
-      return
-    }
-    act('void', { reason: trimmed })
+    setVoiding(true)
   }
 
   return (
@@ -487,6 +482,16 @@ export function TillClient({
           #print-area { display: block; position: absolute; left: 0; top: 0; width: 74mm; }
         }
       `}</style>
+      <VoidDialog
+        order={voiding ? found : null}
+        currency={currency}
+        busy={busy}
+        onClose={() => setVoiding(false)}
+        onVoid={(reason) => {
+          setVoiding(false)
+          act('void', reason ? { reason } : {})
+        }}
+      />
       <div id="print-area">{printing && <PrintTicket order={printing} businessName={businessName} currency={currency} />}</div>
 
       <header className="mb-4 flex flex-wrap items-center justify-between gap-3 border-b border-white/10 pb-3">
@@ -671,12 +676,15 @@ export function TillClient({
                     Print again
                   </button>
                 )}
-                {found.status !== 'CANCELLED' && (role === 'OWNER' || !found.collectedAt) && (
-                  <button type="button" disabled={busy} onClick={startVoid} className="rounded bg-red-600/80 px-4 py-3 font-semibold text-white">
-                    Void
-                  </button>
-                )}
               </div>
+              {/* C10: away from the cash buttons, and it opens a dialog first. */}
+              {found.status !== 'CANCELLED' && (role === 'OWNER' || !found.collectedAt) && (
+                <div className="mt-6 flex justify-end border-t border-white/10 pt-3">
+                  <button type="button" disabled={busy} onClick={startVoid} className="min-h-12 rounded border border-red-500/60 px-4 text-sm font-semibold text-red-300">
+                    Void this order…
+                  </button>
+                </div>
+              )}
             </div>
           )}
         </section>

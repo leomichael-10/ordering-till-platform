@@ -659,13 +659,33 @@ describe('voiding an order', () => {
     expect(stored.reprintReason).toBeNull()
   })
 
-  it('refuses to void without a reason', async () => {
+  it('refuses to void a paid order without a reason (C10)', async () => {
+    const { body } = await waiterOrder()
+    const omar = await cookieFor('choco', 'omar')
+    const paid = await (await pay(jsonRequest(`/api/till/orders/${body.id}/pay`, omar, { slug: 'choco', version: body.version }), idParams(body.id))).json()
+    expect(paid.status).toBe('PAID')
+    for (const reason of ['   ', undefined]) {
+      const response = await voidOrder(
+        jsonRequest(`/api/till/orders/${body.id}/void`, omar, { slug: 'choco', version: paid.version, ...(reason === undefined ? {} : { reason }) }),
+        idParams(body.id)
+      )
+      expect(response.status).toBe(400)
+      expect((await response.json()).error).toMatch(/reason/i)
+    }
+    expect((await prisma.order.findUniqueOrThrow({ where: { id: body.id } })).status).toBe('PAID')
+  })
+
+  it('voids an unpaid order without a reason (C10)', async () => {
     const { body } = await waiterOrder()
     const response = await voidOrder(
-      jsonRequest(`/api/till/orders/${body.id}/void`, await cookieFor('choco', 'omar'), { slug: 'choco', version: body.version, reason: '   ' }),
+      jsonRequest(`/api/till/orders/${body.id}/void`, await cookieFor('choco', 'omar'), { slug: 'choco', version: body.version }),
       idParams(body.id)
     )
-    expect(response.status).toBe(400)
+    expect(response.status).toBe(200)
+    const voided = await response.json()
+    expect(voided.status).toBe('CANCELLED')
+    expect(voided.cancelReason).toBeNull()
+    expect(voided.cancelledBy).toBe('Omar')
   })
 
   it('refuses a second void of an already-cancelled order', async () => {
