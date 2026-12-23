@@ -342,6 +342,31 @@ describe('sendQueuedCollects', () => {
     }
   )
 
+  it('takes the new version and retries a pickup when the cashier paid first (fix 4)', async () => {
+    const a = collect({ version: 0 })
+    await saveQueuedCollect(a)
+    vi.stubGlobal('fetch', vi.fn(async () => jsonResponse(409, { error: 'This order changed', order: { status: 'PAID', collectedAt: null, version: 1 } })))
+
+    await sendQueuedCollects()
+
+    const stillQueued = await listQueuedCollects()
+    expect(stillQueued).toHaveLength(1)
+    expect(stillQueued[0].version).toBe(1)
+    expect(stillQueued[0].lastError).toBeUndefined()
+  })
+
+  it('keeps a pickup for a cancelled order visible instead of retrying it forever (fix 4)', async () => {
+    const a = collect({ version: 0 })
+    await saveQueuedCollect(a)
+    vi.stubGlobal('fetch', vi.fn(async () => jsonResponse(409, { error: 'This order was cancelled', order: { status: 'CANCELLED', collectedAt: null, version: 2 } })))
+
+    await sendQueuedCollects()
+
+    const stillQueued = await listQueuedCollects()
+    expect(stillQueued[0].version).toBe(0)
+    expect(stillQueued[0].lastError).toBe('This order was cancelled')
+  })
+
   it('treats a timed-out request the same as a dropped connection, not a rejection (B8 review point 6)', async () => {
     const a = collect()
     await saveQueuedCollect(a)

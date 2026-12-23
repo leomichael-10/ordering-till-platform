@@ -4,7 +4,7 @@
 // reach the server but is rejected is handled per the real response, never by guessing.
 
 import { listQueuedOrders, markQueuedOrderFailed, removeQueuedOrder } from './queue'
-import { listQueuedCollects, markQueuedCollectFailed, removeQueuedCollect, saveQueuedCollect } from './collectQueue'
+import { listQueuedCollects, markQueuedCollectFailed, removeQueuedCollect, saveQueuedCollect, updateQueuedCollectVersion } from './collectQueue'
 import {
   listQueuedTillActions,
   markQueuedTillActionFailed,
@@ -178,11 +178,23 @@ export async function sendQueuedCollects(): Promise<CollectSyncOutcome> {
       continue
     }
 
-    const body: { error?: string; order?: { collectedAt?: string | null } } | null = await response.json().catch(() => null)
+    const body: { error?: string; order?: { collectedAt?: string | null; status?: string; version?: number } } | null =
+      await response.json().catch(() => null)
     if (body?.order?.collectedAt) {
       // Already picked up — the goal state is already true, nothing lost (B8's "count it once").
       await removeQueuedCollect(collect.orderId)
       sent.push(collect.orderId)
+      continue
+    }
+    // The cashier paid it first and raised the version: still a pickup to record, so take the new
+    // version and send it again on the next pass (fix 4), as a queued pay does.
+    const order = body?.order
+    if (
+      response.status === 409 && order && (order.status === 'PLACED' || order.status === 'PAID') &&
+      typeof order.version === 'number' && order.version !== collect.version
+    ) {
+      await updateQueuedCollectVersion(collect.orderId, order.version)
+      failed.push(collect.orderId)
       continue
     }
 

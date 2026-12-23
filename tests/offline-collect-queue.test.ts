@@ -2,7 +2,7 @@ import 'fake-indexeddb/auto'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   listQueuedCollects,
-  markQueuedCollectFailed,
+  markQueuedCollectFailed, updateQueuedCollectVersion,
   removeQueuedCollect,
   saveQueuedCollect,
   type QueuedCollect,
@@ -75,6 +75,16 @@ describe('offline pending-collect queue (IndexedDB-backed)', () => {
     const listed = await listQueuedCollects()
     expect(listed).toHaveLength(1)
     expect(listed[0].lastError).toBe('This order changed')
+  })
+
+  it('takes a new version and clears its error (fix 4)', async () => {
+    const c = collect({ version: 0 })
+    await saveQueuedCollect(c)
+    await markQueuedCollectFailed(c.orderId, 'old')
+    await updateQueuedCollectVersion(c.orderId, 3)
+    const [listed] = await listQueuedCollects()
+    expect(listed.version).toBe(3)
+    expect(listed.lastError).toBeUndefined()
   })
 
   it('marking a nonexistent queued collect action failed does nothing', async () => {

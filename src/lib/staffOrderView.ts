@@ -5,6 +5,7 @@ export const staffOrderInclude = {
   createdBy: { select: { displayName: true, role: true } },
   collectedBy: { select: { displayName: true } },
   cancelledBy: { select: { displayName: true } },
+  event: { select: { name: true } },
 } satisfies Prisma.OrderInclude
 
 export type StaffOrderRow = Prisma.OrderGetPayload<{ include: typeof staffOrderInclude }>
@@ -15,6 +16,9 @@ export function serializeStaffOrder(order: StaffOrderRow) {
     id: order.id,
     token: order.token,
     code: order.code,
+    // Open orders from every event stay on the till (an older one is marked with its name).
+    eventId: order.eventId,
+    eventName: order.event.name,
     status: order.status,
     version: order.version,
     staffDiscount: order.staffDiscount,

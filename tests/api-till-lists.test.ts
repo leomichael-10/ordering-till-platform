@@ -2,6 +2,8 @@ import { describe, it, expect, afterAll, beforeAll } from 'vitest'
 import { prisma } from '../src/lib/prisma'
 import { createSessionToken } from '../src/lib/session'
 import { GET as tillOrders } from '../src/app/api/till/orders/route'
+import { GET as printQueue } from '../src/app/api/till/print-queue/route'
+import { GET as myOrders } from '../src/app/api/staff/me/orders/route'
 
 const createdOrderIds: string[] = []
 const resetMustChangePassword: string[] = []
@@ -117,5 +119,38 @@ describe('GET /api/till/orders lists with counts (C4)', () => {
     const result = await lists('morabba3-9', 'ahmed')
     const all = [...result.toPay, ...result.toHandOver, ...result.done, ...result.waiters.flatMap((w) => w.orders)].map((o) => o.id)
     expect(all).not.toContain(mine.id)
+  })
+})
+
+describe('open orders from older events never disappear (fix 1)', () => {
+  it('keeps To pay, To hand over and Waiters open orders from an older event, marked with its name, and prints them', async () => {
+    const old = await prisma.event.create({ data: { accountId, name: 'Old night', staffDiscountPct: 30, isCurrent: false } })
+    try {
+      const customerUnpaid = await makeOrder({ eventId: old.id }, 10)
+      const waiterUnpaid = await makeOrder({ eventId: old.id, createdById: saraId }, 24 * 60)
+      const paidNotHandedOver = await makeOrder({ eventId: old.id, createdById: omarId, status: 'PAID', paidAt: new Date() }, 24 * 60)
+
+      const result = (await lists()) as Omit<Lists, 'toPay'> & { currentEventId: string; toPay: { id: string; eventId: string; eventName: string }[] }
+      expect(result.currentEventId).toBe(eventId)
+      const inPay = result.toPay.find((o) => o.id === customerUnpaid.id)!
+      expect(inPay.eventName).toBe('Old night')
+      expect(inPay.eventId).toBe(old.id)
+      expect(result.toHandOver.map((o) => o.id)).toEqual(expect.arrayContaining([waiterUnpaid.id, paidNotHandedOver.id]))
+      expect(result.waiters.find((w) => w.id === saraId)!.orders.map((o) => o.id)).toContain(waiterUnpaid.id)
+
+      const queue = await printQueue(new Request('http://localhost/api/till/print-queue?slug=choco', { headers: { cookie: `session=${await cookieFor('choco', 'omar')}` } }))
+      const queued = ((await queue.json()) as { orders: { id: string }[] }).orders.map((o) => o.id)
+      expect(queued).toEqual(expect.arrayContaining([waiterUnpaid.id, paidNotHandedOver.id]))
+    } finally {
+      await prisma.order.deleteMany({ where: { eventId: old.id } })
+      await prisma.event.delete({ where: { id: old.id } })
+    }
+  })
+
+  it("keeps a waiter's unpaid order from an earlier day in their own list", async () => {
+    const yesterday = await makeOrder({ createdById: saraId }, 26 * 60)
+    const response = await myOrders(new Request('http://localhost/api/staff/me/orders?slug=choco', { headers: { cookie: `session=${await cookieFor('choco', 'sara')}` } }))
+    const ids = ((await response.json()) as { orders: { id: string }[] }).orders.map((o) => o.id)
+    expect(ids).toContain(yesterday.id)
   })
 })

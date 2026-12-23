@@ -4,7 +4,7 @@ import { tillStaff } from '../../../../lib/tillRoute'
 import { serializeStaffOrder, staffOrderInclude } from '../../../../lib/staffOrderView'
 
 /**
- * Orders in the current event waiting for a first print or a reprint, oldest first: a paid
+ * Orders (from any event) waiting for a first print or a reprint, oldest first: a paid
  * order (customer or counter), a waiter's table order the moment it arrives (unpaid), or any
  * order already printed once whose ticket no longer matches (reprintReason set).
  */
@@ -13,13 +13,10 @@ export async function GET(request: Request) {
   if ('response' in auth) return auth.response
   const { accountId } = auth.staff
 
-  const currentEvent = await prisma.event.findFirst({ where: { accountId, isCurrent: true } })
-  if (!currentEvent) return NextResponse.json({ orders: [] })
-
   const orders = await prisma.order.findMany({
     where: {
+      // Every event: a ticket still owed from an older event must print too.
       accountId,
-      eventId: currentEvent.id,
       OR: [
         // An order already picked up has nothing left for a ticket to say, and a late-arriving
         // one needs a staff decision (Print or Already made) instead of printing itself (B7).

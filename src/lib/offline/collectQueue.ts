@@ -47,6 +47,16 @@ export async function markQueuedCollectFailed(orderId: string, error: string): P
   await withStore(STORES.pendingCollects, 'readwrite', (store) => store.put({ ...existing, lastError: error }))
 }
 
+/** Takes the order's current version after someone else (the cashier paying) raised it (fix 4). */
+export async function updateQueuedCollectVersion(orderId: string, version: number): Promise<void> {
+  if (!hasIndexedDb()) return
+  const existing = await withStore<QueuedCollect | undefined>(STORES.pendingCollects, 'readonly', (store) =>
+    store.get(orderId)
+  )
+  if (!existing) return
+  await withStore(STORES.pendingCollects, 'readwrite', (store) => store.put({ ...existing, version, lastError: undefined }))
+}
+
 export async function listQueuedCollects(): Promise<QueuedCollect[]> {
   if (!hasIndexedDb()) return []
   const collects = await withStore<QueuedCollect[]>(STORES.pendingCollects, 'readonly', (store) => store.getAll())

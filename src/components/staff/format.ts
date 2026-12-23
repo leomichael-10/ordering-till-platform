@@ -16,6 +16,8 @@ export type StaffOrder = {
   id: string
   token: string
   code: string
+  eventId: string
+  eventName: string
   status: 'PLACED' | 'CLAIMED' | 'PAID' | 'CANCELLED'
   version: number
   staffDiscount: boolean

@@ -23,9 +23,10 @@ type TillLists = {
   toHandOver: StaffOrder[]
   waiters: { id: string; name: string; totalCents: number; orders: StaffOrder[] }[]
   done: StaffOrder[]
+  currentEventId: string | null
   counts: { toPay: number; toHandOver: number; waiters: number; done: number }
 }
-const EMPTY_LISTS: TillLists = { toPay: [], toHandOver: [], waiters: [], done: [], counts: { toPay: 0, toHandOver: 0, waiters: 0, done: 0 } }
+const EMPTY_LISTS: TillLists = { toPay: [], toHandOver: [], waiters: [], done: [], currentEventId: null, counts: { toPay: 0, toHandOver: 0, waiters: 0, done: 0 } }
 
 function minutesWaiting(placedAt: string): string {
   const minutes = Math.max(0, Math.floor((Date.now() - new Date(placedAt).getTime()) / 60_000))
@@ -94,6 +95,8 @@ export function TillClient({
   const [offline, setOffline] = useState(false)
   const offlineSync = useOfflineSync()
   const [lists, setLists] = useState<TillLists>(EMPTY_LISTS)
+  // Orders left unticked in a waiter's group payment; everything is ticked by default (fix 3).
+  const [unticked, setUnticked] = useState<Set<string>>(new Set())
   const [tab, setTab] = useState<'toPay' | 'toHandOver' | 'waiters' | 'done'>('toHandOver')
   const [query, setQuery] = useState('')
   const [cameraOpen, setCameraOpen] = useState(false)
@@ -270,7 +273,12 @@ export function TillClient({
         className="w-full rounded border border-white/10 p-2 text-left"
       >
         <span className="flex justify-between font-semibold">
-          <span>{order.code}</span>
+          <span>
+            {order.code}
+            {order.eventId !== lists.currentEventId && order.eventName && (
+              <span className="ml-2 rounded bg-amber-500/20 px-1 text-xs text-amber-200">{order.eventName}</span>
+            )}
+          </span>
           <span>{formatPrice(order.totalCents, currency)}</span>
         </span>
         {showItems && (
@@ -292,17 +300,25 @@ export function TillClient({
     )
   }
 
+  function selectedOf(waiter: TillLists['waiters'][number]) {
+    return waiter.orders.filter((order) => !unticked.has(order.id))
+  }
+
   async function payWaiter(waiter: TillLists['waiters'][number]) {
-    if (busy) return
+    const selected = selectedOf(waiter)
+    if (busy || selected.length === 0) return
+    const shownTotal = selected.reduce((sum, order) => sum + order.totalCents, 0)
     setBusy(true)
     try {
       const response = await fetch(`/api/till/waiters/${waiter.id}/pay`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ slug, orderIds: waiter.orders.map((order) => order.id) }),
+        body: JSON.stringify({ slug, orders: selected.map((order) => ({ id: order.id, version: order.version })), expectedTotalCents: shownTotal }),
       })
       const body = await response.json()
-      setLookupMessage(response.ok ? `Cash taken from ${waiter.name}.` : (body.error ?? 'That did not work'))
+      if (response.ok) setLookupMessage(`Cash taken from ${waiter.name}: ${formatPrice(body.totalCents, currency)}.`)
+      else if (response.status === 409) setLookupMessage(`${body.error} ${waiter.name} now owes ${formatPrice(body.totalCents, currency)} in total.`)
+      else setLookupMessage(body.error ?? 'That did not work')
       loadRecent()
     } catch {
       setLookupMessage('Taking a waiter\'s cash needs an internet connection. Nothing was changed.')
@@ -564,7 +580,10 @@ export function TillClient({
           {found && !editing && (
             <div className="mt-3 rounded border border-white/15 p-3">
               <p className="text-3xl font-bold tracking-wider">{found.code}</p>
-              <p className="text-sm text-white/60">{takenByLabel(found)} · {formatCairoTime(found.placedAt)}</p>
+              <p className="text-sm text-white/60">
+                {takenByLabel(found)} · {formatCairoTime(found.placedAt)}
+                {found.eventId !== lists.currentEventId && found.eventName ? ` · from ${found.eventName}` : ''}
+              </p>
               {found.collectedAt && (
                 <p className="mt-2 rounded bg-red-500/20 p-2 text-sm font-semibold text-red-200">
                   Already handed over at {formatCairoTime(found.collectedAt)}{found.collectedBy ? ` by ${found.collectedBy}` : ''}
@@ -681,13 +700,34 @@ export function TillClient({
                 <li key={waiter.id} className="rounded border border-white/10 p-2">
                   <div className="flex items-center justify-between gap-2">
                     <span className="font-semibold">{waiter.name} owes {formatPrice(waiter.totalCents, currency)} ({waiter.orders.length})</span>
-                    <button type="button" disabled={busy} onClick={() => payWaiter(waiter)} className="rounded bg-emerald-600 px-3 py-2 text-sm font-semibold text-white">
-                      Cash taken · {formatPrice(waiter.totalCents, currency)}
+                    <button
+                      type="button"
+                      disabled={busy || selectedOf(waiter).length === 0}
+                      onClick={() => payWaiter(waiter)}
+                      className="rounded bg-emerald-600 px-3 py-2 text-sm font-semibold text-white disabled:opacity-40"
+                    >
+                      Cash taken · {formatPrice(selectedOf(waiter).reduce((sum, order) => sum + order.totalCents, 0), currency)} ({selectedOf(waiter).length})
                     </button>
                   </div>
                   <ul className="mt-2 space-y-1">
                     {waiter.orders.map((order) => (
-                      <li key={order.id}>{orderButton(order)}</li>
+                      <li key={order.id} className="flex items-center gap-2">
+                        <input
+                          type="checkbox"
+                          aria-label={`Include ${order.code}`}
+                          className="h-6 w-6"
+                          checked={!unticked.has(order.id)}
+                          onChange={(e) =>
+                            setUnticked((current) => {
+                              const next = new Set(current)
+                              if (e.target.checked) next.delete(order.id)
+                              else next.add(order.id)
+                              return next
+                            })
+                          }
+                        />
+                        <div className="flex-1">{orderButton(order)}</div>
+                      </li>
                     ))}
                   </ul>
                 </li>

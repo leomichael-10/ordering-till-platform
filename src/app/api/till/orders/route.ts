@@ -24,12 +24,11 @@ export async function GET(request: Request) {
     data: { status: 'CANCELLED', cancelledAt: new Date(), version: { increment: 1 } },
   })
 
+  // Open orders (to pay, to hand over, owed by a waiter) come from EVERY event, so unpaid money
+  // never disappears when a new event starts; Done is the current event's latest.
   const currentEvent = await prisma.event.findFirst({ where: { accountId, isCurrent: true } })
-  if (!currentEvent) {
-    return NextResponse.json({ toPay: [], toHandOver: [], waiters: [], done: [], counts: { toPay: 0, toHandOver: 0, waiters: 0, done: 0 } })
-  }
-  const inEvent = { accountId, eventId: currentEvent.id }
-  const doneWhere = { ...inEvent, OR: [{ collectedAt: { not: null } }, { status: 'CANCELLED' as const }] }
+  const inEvent = { accountId }
+  const doneWhere = { accountId, eventId: currentEvent?.id ?? '', OR: [{ collectedAt: { not: null } }, { status: 'CANCELLED' as const }] }
 
   const [toPay, toHandOver, waiterOrders, done, doneCount] = await Promise.all([
     prisma.order.findMany({
@@ -65,6 +64,7 @@ export async function GET(request: Request) {
     toHandOver: toHandOver.map(serializeStaffOrder),
     waiters: [...byWaiter.values()],
     done: done.map(serializeStaffOrder),
+    currentEventId: currentEvent?.id ?? null,
     counts: { toPay: toPay.length, toHandOver: toHandOver.length, waiters: waiterOrders.length, done: doneCount },
   })
 }

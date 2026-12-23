@@ -158,6 +158,8 @@ export function OrderPad({
         id: `local-${idempotencyKey}`,
         token: '',
         code: requestedCode,
+        eventId: eventId ?? '',
+        eventName: '',
         status: 'PAID',
         version: 0,
         staffDiscount,

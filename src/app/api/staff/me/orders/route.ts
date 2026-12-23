@@ -19,7 +19,8 @@ export async function GET(request: Request) {
   }
   const range = cairoDayRange()
   const orders = await prisma.order.findMany({
-    where: { accountId: staff.accountId, createdById: staff.userId, placedAt: { gte: range.start, lt: range.end } },
+    // Today's orders, plus any still unpaid from an earlier day, so what a waiter owes never vanishes.
+    where: { accountId: staff.accountId, createdById: staff.userId, OR: [{ placedAt: { gte: range.start, lt: range.end } }, { status: 'PLACED' }] },
     include: staffOrderInclude,
     orderBy: { placedAt: 'desc' },
   })
