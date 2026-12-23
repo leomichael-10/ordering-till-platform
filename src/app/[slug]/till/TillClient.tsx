@@ -347,6 +347,18 @@ export function TillClient({
     }
   }
 
+  function openScanner() {
+    setFound(null)
+    setEditing(false)
+    setLookupMessage(null)
+    setCameraOpen(true)
+  }
+
+  // The camera is blocked or missing: the message stays on screen and the code box is ready (C2).
+  const onCameraBlocked = useCallback(() => {
+    inputRef.current?.focus()
+  }, [])
+
   const onScan = useCallback(
     (text: string) => {
       setCameraOpen(false)
@@ -532,6 +544,11 @@ export function TillClient({
       <div className="grid gap-6 lg:grid-cols-3">
         <section>
           <h2 className="mb-2 font-semibold">Scan a customer&apos;s QR</h2>
+          {!cameraOpen && (
+            <button type="button" onClick={openScanner} className="mb-3 min-h-16 w-full rounded bg-emerald-600 px-4 py-4 text-2xl font-bold text-white">
+              Scan
+            </button>
+          )}
           <form
             onSubmit={(event) => {
               event.preventDefault()
@@ -551,13 +568,7 @@ export function TillClient({
               Find
             </button>
           </form>
-          {cameraOpen ? (
-            <QrScanner onResult={onScan} onClose={() => setCameraOpen(false)} />
-          ) : (
-            <button type="button" onClick={() => setCameraOpen(true)} className="mb-3 text-sm underline">
-              Use the camera
-            </button>
-          )}
+          {cameraOpen && <QrScanner onResult={onScan} onClose={() => setCameraOpen(false)} onBlocked={onCameraBlocked} />}
 
           {lookupMessage && <p className="my-2 text-sm text-amber-200">{lookupMessage}</p>}
 
@@ -615,6 +626,11 @@ export function TillClient({
               <p className="mb-3 text-xl font-bold">
                 {formatPrice(found.totalCents, currency)} · {found.status === 'PAID' ? 'paid' : 'not paid yet'}
               </p>
+              {found.status === 'PAID' && found.paidAt && Date.now() - new Date(found.paidAt).getTime() < 120_000 && (
+                <button type="button" onClick={openScanner} className="mb-3 min-h-16 w-full rounded bg-emerald-600 px-4 py-4 text-2xl font-bold text-white">
+                  Scan next
+                </button>
+              )}
               <div className="flex flex-wrap gap-2">
                 {!found.collectedAt && (found.status === 'PAID' || (found.status === 'PLACED' && found.takenBy?.role === 'WAITER')) && (
                   <button type="button" disabled={busy} onClick={() => act('hand-over')} className="rounded bg-emerald-600 px-4 py-3 font-semibold text-white">
