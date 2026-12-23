@@ -71,6 +71,7 @@ describe('GET /api/b/[slug]/menu', () => {
   it('exposes the account code prefix and the current event\'s staff-discount percentage, so a counter order can be printed on the device before the server confirms it (B8)', async () => {
     const choco = await prisma.account.findUniqueOrThrow({ where: { slug: 'choco' } })
     const currentEvent = await prisma.event.findFirstOrThrow({ where: { accountId: choco.id, isCurrent: true } })
+    const originalPct = currentEvent.staffDiscountPct
     await prisma.event.update({ where: { id: currentEvent.id }, data: { staffDiscountPct: 15 } })
     try {
       const response = await menuRequest('choco')
@@ -78,7 +79,10 @@ describe('GET /api/b/[slug]/menu', () => {
       expect(body.codePrefix).toBe(choco.codePrefix)
       expect(body.staffDiscountPct).toBe(15)
     } finally {
-      await prisma.event.update({ where: { id: currentEvent.id }, data: { staffDiscountPct: 0 } })
+      // Restore whatever this event actually had, not a hardcoded 0 — a hardcoded value here
+      // once left the shared dev database's staffDiscountPct corrupted for every later test
+      // and run that assumed the seed fixture's 30%, until the next reseed fixed it by luck.
+      await prisma.event.update({ where: { id: currentEvent.id }, data: { staffDiscountPct: originalPct } })
     }
   })
 

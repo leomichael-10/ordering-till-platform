@@ -3,6 +3,43 @@ import { execSync } from 'node:child_process'
 import { prisma } from '../src/lib/prisma'
 
 const SLUGS = ['choco', 'morabba3-9'] as const
+const SEED_TIMEOUT_MS = 90_000
+const SEED_MAX_ATTEMPTS = 3 // 1 try + up to 2 retries
+
+function isDroppedConnectionError(error: unknown): boolean {
+  const text = [
+    error instanceof Error ? error.message : String(error),
+    (error as { stdout?: Buffer | string })?.stdout?.toString?.() ?? '',
+    (error as { stderr?: Buffer | string })?.stderr?.toString?.() ?? '',
+  ].join('\n')
+  return text.includes('P1017') || text.includes('P1001')
+}
+
+/**
+ * Runs the seed script as its own process, the same way every test in this file always has.
+ * Two problems that only ever showed up against the real dev database, fixed here instead of
+ * in the seed script itself (a plain `npm run prisma:seed` from a terminal is still fine as is):
+ *  - `execSync`'s own `timeout` kills a stalled child after 90s. The vitest test timeout alone
+ *    cannot: a blocked synchronous call never lets the event loop run the timer that would
+ *    enforce it, so a dropped connection the seed script never notices can hang the whole file.
+ *  - A dropped connection (P1017, or P1001 while reconnecting) is retried, since it is a real
+ *    but transient failure, not a bug. Any other failure — including the seed script running
+ *    to completion but a test's own assertions afterward failing — is never retried here; that
+ *    happens outside this function, after it returns.
+ */
+function runSeed(): void {
+  let lastError: unknown
+  for (let attempt = 1; attempt <= SEED_MAX_ATTEMPTS; attempt++) {
+    try {
+      execSync('npm run prisma:seed', { timeout: SEED_TIMEOUT_MS })
+      return
+    } catch (error) {
+      lastError = error
+      if (attempt === SEED_MAX_ATTEMPTS || !isDroppedConnectionError(error)) throw error
+    }
+  }
+  throw lastError
+}
 
 // A test file run that times out mid-execSync can leave a stray event behind
 // (the cleanup `finally` block does not reliably run once Vitest has already
@@ -88,8 +125,8 @@ describe('seed data: tenant isolation', () => {
   })
 
   it('re-running the seed script does not duplicate rows', () => {
-    execSync('npm run prisma:seed', { stdio: 'inherit' })
-  }, 60000)
+    runSeed()
+  }, SEED_TIMEOUT_MS * SEED_MAX_ATTEMPTS + 10_000)
 
   it('still has exactly 2 accounts, 4 users, 12 menu items and 2 events for the two tenants after reseeding', async () => {
     const accounts = await prisma.account.findMany({ where: { slug: { in: [...SLUGS] } } })
@@ -112,13 +149,13 @@ describe('re-seeding resets drift from the fixtures', () => {
       data: { role: 'OWNER', active: false, mustChangePassword: false },
     })
 
-    execSync('npm run prisma:seed', { stdio: 'inherit' })
+    runSeed()
 
     const omarAfter = await prisma.user.findUniqueOrThrow({ where: { id: omarBefore.id } })
     expect(omarAfter.role).toBe('CASHIER')
     expect(omarAfter.active).toBe(true)
     expect(omarAfter.mustChangePassword).toBe(true)
-  }, 60000)
+  }, SEED_TIMEOUT_MS * SEED_MAX_ATTEMPTS + 10_000)
 
   it('restores the account\'s currency and staffDiscountPct', async () => {
     const choco = await prisma.account.findUniqueOrThrow({ where: { slug: 'choco' } })
@@ -127,12 +164,12 @@ describe('re-seeding resets drift from the fixtures', () => {
       data: { currency: 'USD', staffDiscountPct: 99 },
     })
 
-    execSync('npm run prisma:seed', { stdio: 'inherit' })
+    runSeed()
 
     const chocoAfter = await prisma.account.findUniqueOrThrow({ where: { id: choco.id } })
     expect(chocoAfter.currency).toBe('EGP')
     expect(chocoAfter.staffDiscountPct).toBe(30)
-  }, 60000)
+  }, SEED_TIMEOUT_MS * SEED_MAX_ATTEMPTS + 10_000)
 
   // A finally block inside a test body never runs if the test itself times out and the
   // runner tears the test down first (this is exactly how a prior run of this test once
@@ -162,12 +199,12 @@ describe('re-seeding resets drift from the fixtures', () => {
     })
     laterEventId = laterEvent.id
 
-    execSync('npm run prisma:seed', { stdio: 'inherit' })
+    runSeed()
 
     const current = await prisma.event.findMany({ where: { accountId: choco.id, isCurrent: true } })
     expect(current).toHaveLength(1)
     expect(current[0].name).toBe('First event')
-  }, 60000)
+  }, SEED_TIMEOUT_MS * SEED_MAX_ATTEMPTS + 10_000)
 })
 
 describe('prisma client singleton', () => {

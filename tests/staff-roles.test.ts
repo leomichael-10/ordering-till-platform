@@ -113,9 +113,21 @@ describe('waiter orders', () => {
   })
 
   it('applies the event staff discount when asked', async () => {
-    const { body, item } = await waiterOrder('choco', 'sara', true)
-    expect(body.staffDiscount).toBe(true)
-    expect(body.totalCents).toBe(item.priceCents * 2 - Math.round((30 * item.priceCents * 2) / 100))
+    // Sets its own percentage rather than relying on the seed fixture's 30%, so this test
+    // keeps passing even if that fixture value ever changes.
+    const choco = await prisma.account.findUniqueOrThrow({ where: { slug: 'choco' } })
+    const event = await prisma.event.findFirstOrThrow({ where: { accountId: choco.id, isCurrent: true } })
+    const originalPct = event.staffDiscountPct
+    const testPct = 25
+    await prisma.event.update({ where: { id: event.id }, data: { staffDiscountPct: testPct } })
+
+    try {
+      const { body, item } = await waiterOrder('choco', 'sara', true)
+      expect(body.staffDiscount).toBe(true)
+      expect(body.totalCents).toBe(item.priceCents * 2 - Math.round((testPct * item.priceCents * 2) / 100))
+    } finally {
+      await prisma.event.update({ where: { id: event.id }, data: { staffDiscountPct: originalPct } })
+    }
   })
 
   it("returns 404 when a Choco waiter's session is used against Morabba3-9", async () => {
