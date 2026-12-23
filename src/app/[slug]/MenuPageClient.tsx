@@ -1,8 +1,9 @@
 'use client'
 
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import Link from 'next/link'
-import { addItem, cartItemCount, loadCart, reconcileCart, saveCart, type CartLine } from '../../lib/cart'
+import { addItem, cartItemCount, loadCart, reconcileCart, saveCart, setQty, type CartLine } from '../../lib/cart'
+import { currentOrderLines, groupMenu } from '../../lib/menuGroups'
 
 type MenuItem = {
   id: string
@@ -29,8 +30,7 @@ export function MenuPageClient({ slug }: { slug: string }) {
   const [error, setError] = useState<string | null>(null)
   const [cart, setCart] = useState<CartLine[]>([])
 
-  useEffect(() => {
-    setCart(loadCart(slug))
+  const loadMenu = useCallback(() => {
     fetch(`/api/b/${slug}/menu`)
       .then((response) => {
         if (!response.ok) throw new Error()
@@ -38,6 +38,7 @@ export function MenuPageClient({ slug }: { slug: string }) {
       })
       .then((data: MenuResponse) => {
         setMenu(data)
+        setError(null)
         setCart((current) => {
           const reconciled = reconcileCart(current, new Set(data.items.map((item) => item.id)))
           if (reconciled.length !== current.length) saveCart(slug, reconciled)
@@ -48,11 +49,26 @@ export function MenuPageClient({ slug }: { slug: string }) {
       .finally(() => setLoading(false))
   }, [slug])
 
-  function handleAdd(menuItemId: string) {
-    const next = addItem(cart, menuItemId)
+  useEffect(() => {
+    setCart(loadCart(slug))
+    loadMenu()
+    // E3: fresh prices and sold-out drinks whenever the customer comes back to this tab.
+    const onFocus = () => {
+      if (document.visibilityState === 'visible') loadMenu()
+    }
+    window.addEventListener('focus', onFocus)
+    document.addEventListener('visibilitychange', onFocus)
+    return () => {
+      window.removeEventListener('focus', onFocus)
+      document.removeEventListener('visibilitychange', onFocus)
+    }
+  }, [slug, loadMenu])
+
+  function update(next: CartLine[]) {
     setCart(next)
     saveCart(slug, next)
   }
+  const qtyOf = (menuItemId: string) => cart.find((line) => line.menuItemId === menuItemId)?.qty ?? 0
 
   if (loading) {
     return <p className="p-6 text-sm text-black/60 dark:text-white/60">Loading…</p>
@@ -71,11 +87,8 @@ export function MenuPageClient({ slug }: { slug: string }) {
     )
   }
 
-  const byCategory = new Map<string, MenuItem[]>()
-  for (const item of menu.items) {
-    const key = item.category ?? 'Other'
-    byCategory.set(key, [...(byCategory.get(key) ?? []), item])
-  }
+  const { showPills, groups } = groupMenu(menu.items)
+  const current = currentOrderLines(cart, menu.items)
 
   const total = cart.reduce((sum, line) => {
     const item = menu.items.find((i) => i.id === line.menuItemId)
@@ -85,30 +98,67 @@ export function MenuPageClient({ slug }: { slug: string }) {
   return (
     <div className="pb-24">
       <div className="p-6">
-        <h1 className="mb-4 text-xl font-semibold">{menu.businessName}</h1>
-        {[...byCategory.entries()].map(([category, items]) => (
-          <div key={category} className="mb-6">
-            <h2 className="mb-2 text-sm font-medium text-black/60 dark:text-white/60">{category}</h2>
-            <ul className="space-y-2">
-              {items.map((item) => (
-                <li key={item.id}>
-                  <button
-                    disabled={!item.available}
-                    onClick={() => handleAdd(item.id)}
-                    className={`flex w-full items-center justify-between rounded border border-black/10 p-3 text-left dark:border-white/10 ${
-                      item.available ? '' : 'opacity-40'
-                    }`}
-                  >
-                    <span>
-                      {item.name}
-                      {!item.available && <span className="ml-2 text-xs">(sold out)</span>}
-                    </span>
-                    <span>{formatPrice(item.priceCents, menu.currency)}</span>
-                  </button>
+        <h1 className="mb-4 text-xl font-semibold" dir="auto">{menu.businessName}</h1>
+
+        {showPills && (
+          <nav aria-label="Categories" className="sticky top-0 z-10 -mx-6 mb-4 flex gap-2 overflow-x-auto bg-background px-6 py-2">
+            {groups.map((group, index) => (
+              <a key={group.category} href={`#category-${index}`} className="shrink-0 rounded-full border border-black/15 px-4 py-2 text-sm dark:border-white/20" dir="auto">
+                {group.category}
+              </a>
+            ))}
+          </nav>
+        )}
+
+        {current.length > 0 && (
+          <section aria-label="Your current order" className="mb-6 rounded border border-black/10 p-3 dark:border-white/10">
+            <h2 className="mb-2 font-semibold">Your current order</h2>
+            <ul className="space-y-1 text-sm">
+              {current.map((line) => (
+                <li key={line.menuItemId} className="flex justify-between gap-3">
+                  <span dir="auto">{line.qty}× {line.name}</span>
+                  <span>{formatPrice(line.lineCents, menu.currency)}</span>
                 </li>
               ))}
             </ul>
-          </div>
+          </section>
+        )}
+
+        {groups.map((group, index) => (
+          <section key={group.category ?? 'menu'} id={`category-${index}`} className="mb-6 scroll-mt-16">
+            {group.category && <h2 className="mb-2 text-sm font-medium text-black/60 dark:text-white/60" dir="auto">{group.category}</h2>}
+            <ul className="space-y-2">
+              {group.items.map((item) => {
+                const qty = qtyOf(item.id)
+                return (
+                  <li key={item.id} className={`flex items-center justify-between gap-3 rounded border border-black/10 p-3 dark:border-white/10 ${item.available ? '' : 'opacity-40'}`}>
+                    <span className="min-w-0">
+                      <span className="block" dir="auto">{item.name}</span>
+                      <span className="text-sm text-black/60 dark:text-white/60">
+                        {formatPrice(item.priceCents, menu.currency)}
+                        {!item.available && ' · sold out'}
+                      </span>
+                    </span>
+                    {item.available && (
+                      <span className="flex shrink-0 items-center gap-2">
+                        {qty > 0 && (
+                          <>
+                            <button type="button" aria-label={`One less ${item.name}`} onClick={() => update(setQty(cart, item.id, qty - 1))} className="h-12 w-12 rounded-full border border-black/20 text-xl dark:border-white/20">
+                              −
+                            </button>
+                            <span className="w-6 text-center font-semibold" aria-live="polite">{qty}</span>
+                          </>
+                        )}
+                        <button type="button" aria-label={`One more ${item.name}`} onClick={() => update(addItem(cart, item.id))} className="h-12 w-12 rounded-full bg-foreground text-xl text-background">
+                          +
+                        </button>
+                      </span>
+                    )}
+                  </li>
+                )
+              })}
+            </ul>
+          </section>
         ))}
       </div>
 

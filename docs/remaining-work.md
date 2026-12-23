@@ -105,7 +105,8 @@ Sign-out, `mustChangePassword` in the API, `/api/session/refresh`, rate limits, 
   Proof: tests/ticket.test.ts (`ticketPollingDone (E1)`); src/app/o/[token]/TicketPageClient.tsx (240px-wide code, "Show this to the cashier").
 - [x] **E2. QR address.** One shared `ticketUrl()`. In the browser, use the current site's address first.
   Proof: tests/ticket.test.ts (`ticketUrl (E2)`); src/lib/ticket.ts is the only builder (old copy in format.ts removed).
-- [ ] **E3. Menu.** Minus and plus on each drink, category pills for 2 or more categories, no "Other" heading when nothing has a category, refresh on focus, and "Your current order".
+- [x] **E3. Menu.** Minus and plus on each drink, category pills for 2 or more categories, no "Other" heading when nothing has a category, refresh on focus, and "Your current order".
+  Proof: tests/menu-groups.test.ts (`groupMenu (E3)`, `currentOrderLines (E3)`); e2e/customer.spec.ts (steppers + current order, pills, refresh on focus).
 - [ ] **E4. Cart.** Retry when the menu fails, a clear message when ordering is closed, and name the drinks that were removed or are sold out.
 - [ ] **E5. Signup.** Show the real site address instead of `yourapp.com/`. Say "That link is taken" on a 409. Show the 8-character rule and that a locked-out owner cannot reset by email yet. Ask for an English link when the name is only Arabic. Clear the link when the name is cleared.
 - [ ] **E6. Staff roles.** The owner can change a person's role on the Staff screen.
