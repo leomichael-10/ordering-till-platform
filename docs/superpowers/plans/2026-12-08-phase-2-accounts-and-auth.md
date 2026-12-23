@@ -22,7 +22,7 @@
 - Rate-limiting (3/hour on `/api/signup`, 5/min on the session route) is explicitly deferred to a later pass across all public POST routes together — not part of this phase's done-criteria.
 - Live (as-you-type) slug-availability checking on `/signup` is deferred; submit-time rejection on a taken slug is still required and in scope.
 - Integration tests run against the real Neon dev database, scoped to known seeded tenant `accountId`s (Choco / Morabba3-9 from `prisma/seed.ts`), per the pattern `tests/seed-isolation.test.ts` already established. Never delete or truncate the seed fixtures; any row a test creates is cleaned up in a `finally` block.
-- Seeded fixtures already exist and must not be re-created: Choco cashier `omar` / `ChocoCashier123` (`mustChangePassword: true`), Choco owner `owner` / `ChocoOwner123`, Morabba3-9 cashier `ahmed` / `Morabba3Cashier123`, Morabba3-9 owner `owner` / `Morabba3Owner123`.
+- Seeded fixtures already exist and must not be re-created: Choco cashier `omar` / `<SEED_CHOCO_CASHIER_PASSWORD>` (`mustChangePassword: true`), Choco owner `owner` / `<SEED_CHOCO_OWNER_PASSWORD>`, Morabba3-9 cashier `ahmed` / `<SEED_MORABBA3_CASHIER_PASSWORD>`, Morabba3-9 owner `owner` / `<SEED_MORABBA3_OWNER_PASSWORD>`.
 
 ## Review Focus
 
@@ -354,7 +354,7 @@ function sessionRequest(slug: string, body: unknown) {
 describe('POST /api/b/[slug]/session', () => {
   it('signs in a known cashier and sets a session cookie scoped to their account', async () => {
     const choco = await prisma.account.findUniqueOrThrow({ where: { slug: 'choco' } })
-    const response = await sessionRequest('choco', { username: 'omar', password: 'ChocoCashier123' })
+    const response = await sessionRequest('choco', { username: 'omar', password: '<SEED_CHOCO_CASHIER_PASSWORD>' })
     expect(response.status).toBe(200)
     const setCookie = response.headers.get('set-cookie') ?? ''
     expect(setCookie).toContain('HttpOnly')
@@ -546,13 +546,13 @@ describe('POST /api/me/password', () => {
     const cookie = await createSessionToken({ userId: omar.id, accountId: choco.id, role: 'CASHIER', mustChangePassword: true })
 
     try {
-      const response = await passwordRequest(cookie, 'choco', { currentPassword: 'ChocoCashier123', newPassword: 'NewPassword123' })
+      const response = await passwordRequest(cookie, 'choco', { currentPassword: '<SEED_CHOCO_CASHIER_PASSWORD>', newPassword: 'NewPassword123' })
       expect(response.status).toBe(200)
       const updated = await prisma.user.findUniqueOrThrow({ where: { id: omar.id } })
       expect(updated.mustChangePassword).toBe(false)
       expect(await argon2.verify(updated.passwordHash, 'NewPassword123')).toBe(true)
     } finally {
-      const resetHash = await argon2.hash('ChocoCashier123')
+      const resetHash = await argon2.hash('<SEED_CHOCO_CASHIER_PASSWORD>')
       await prisma.user.update({ where: { id: omar.id }, data: { passwordHash: resetHash, mustChangePassword: true } })
     }
   })

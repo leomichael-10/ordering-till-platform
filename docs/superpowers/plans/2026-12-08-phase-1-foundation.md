@@ -543,13 +543,13 @@ seeded event per account) so the script is idempotent. Hash passwords with
 
 - Account `{ name: "Choco", slug: "choco" }`:
   - Event `{ name: "First event", isCurrent: true, orderingOpen: true, staffDiscountPct: 30 }`
-  - User `{ username: "owner", displayName: "Choco Owner", role: OWNER, password: "ChocoOwner123", mustChangePassword: false }`
-  - User `{ username: "omar", displayName: "Omar", role: CASHIER, password: "ChocoCashier123", mustChangePassword: true }`
+  - User `{ username: "owner", displayName: "Choco Owner", role: OWNER, password: "<SEED_CHOCO_OWNER_PASSWORD>", mustChangePassword: false }`
+  - User `{ username: "omar", displayName: "Omar", role: CASHIER, password: "<SEED_CHOCO_CASHIER_PASSWORD>", mustChangePassword: true }`
   - 6 MenuItems: `Hot Chocolate` (4500), `Iced Mocha` (5500), `Caramel Latte` (5000), `Americano` (3500), `Chai Latte` (4000), `Cappuccino` (4500)
 - Account `{ name: "Morabba3-9", slug: "morabba3-9" }`:
   - Event `{ name: "First event", isCurrent: true, orderingOpen: true, staffDiscountPct: 30 }`
-  - User `{ username: "owner", displayName: "Morabba3-9 Owner", role: OWNER, password: "Morabba3Owner123", mustChangePassword: false }`
-  - User `{ username: "ahmed", displayName: "Ahmed", role: CASHIER, password: "Morabba3Cashier123", mustChangePassword: true }`
+  - User `{ username: "owner", displayName: "Morabba3-9 Owner", role: OWNER, password: "<SEED_MORABBA3_OWNER_PASSWORD>", mustChangePassword: false }`
+  - User `{ username: "ahmed", displayName: "Ahmed", role: CASHIER, password: "<SEED_MORABBA3_CASHIER_PASSWORD>", mustChangePassword: true }`
   - 6 MenuItems: `Apricot Juice` (3500), `Rose Lemonade` (3000), `Hibiscus Tea` (3000), `Mint Lemonade` (3500), `Guava Juice` (4000), `Tamarind Drink` (3000)
 
 Close the Prisma connection (`await prisma.$disconnect()`) when the script

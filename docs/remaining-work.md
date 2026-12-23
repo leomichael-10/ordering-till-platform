@@ -105,7 +105,8 @@ Sign-out, `mustChangePassword` in the API, `/api/session/refresh`, rate limits, 
 - [ ] **E6. Staff roles.** The owner can change a person's role on the Staff screen.
 - [x] **E7. Build and migrations.** Run `prisma migrate deploy` only when `VERCEL_ENV` is `production`, or for a preview with its own configured database. Tell me which Preview variables to add in Vercel.
   Proof: tests/build-migrate.test.ts (`shouldMigrate (E7)`); `npm run build` = scripts/build.mjs. Vercel Preview vars: `DATABASE_URL`, `DIRECT_URL` (a preview Neon branch), `MIGRATE_ON_PREVIEW=1`, `PRODUCTION_DB_ENDPOINT=ep-jolly-lab-beh3h3pg`, plus `SESSION_SECRET`, `NEXT_PUBLIC_BASE_URL`, `INVITE_CODE`.
-- [ ] **E8. Old passwords.** Replace the demo passwords in `docs/superpowers/plans/` with placeholders. Generate new random `SEED_*` values in my local `.env` without printing them, because the current ones are public.
+- [x] **E8. Old passwords.** Replace the demo passwords in `docs/superpowers/plans/` with placeholders. Generate new random `SEED_*` values in my local `.env` without printing them, because the current ones are public.
+  Proof: 11 values replaced by `<SEED_*>` placeholders in 2 plan files; a scan of all tracked files finds 0 old values. 7 new `secrets.token_urlsafe(18)` values in `.env` (not printed); suite 460/460 and e2e 7/7 pass with them. Neon dev needs a re-seed to use them.
 
 ## Part F: Mobile-first redesign (last)
 
