@@ -8,6 +8,7 @@ import { OfflineStatus } from '../../../components/staff/OfflineStatus'
 import { SignOutButton } from '../../../components/staff/SignOutButton'
 import { formatCairoTime, formatPrice, takenByLabel, type StaffOrder } from '../../../components/staff/format'
 import { loadSnapshot, saveSnapshot } from '../../../lib/offline/snapshot'
+import { useOfflineSync } from '../../../lib/offline/useOfflineSync'
 
 const PRINT_POLL_MS = 3000
 const LIST_POLL_MS = 5000
@@ -39,6 +40,7 @@ export function TillClient({
   const claimedRef = useRef(new Set<string>())
 
   const [offline, setOffline] = useState(false)
+  const offlineSync = useOfflineSync()
   const [recent, setRecent] = useState<StaffOrder[]>([])
   const [query, setQuery] = useState('')
   const [cameraOpen, setCameraOpen] = useState(false)
@@ -233,7 +235,7 @@ export function TillClient({
         <div>
           <h1 className="text-lg font-semibold">{businessName} · Till</h1>
           <p className="text-sm text-white/60">Signed in as {displayName}</p>
-          <OfflineStatus className="text-xs text-white/40" />
+          <OfflineStatus status={offlineSync} className="text-xs text-white/40" />
         </div>
         <div className="flex items-center gap-2">
           <button

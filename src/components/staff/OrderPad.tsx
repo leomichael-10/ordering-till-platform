@@ -108,9 +108,15 @@ export function OrderPad({
     setSubmitting(true)
     setError(null)
     const takenAt = new Date().toISOString()
+    // Denormalized so an unsent order can still show its items by name (B6) with no menu
+    // fetch — the queue only ever sends {menuItemId, qty, isGift} on to the server (below).
+    const linesWithNames = lines.map((line) => {
+      const item = items.find((i) => i.id === line.menuItemId)
+      return { ...line, nameSnapshot: item?.name ?? '', unitPriceCents: item?.priceCents ?? 0 }
+    })
     // Saved on the device before anything is sent, so a dropped connection never loses it.
     await saveQueuedOrder({
-      idempotencyKey, slug, lines, staffDiscount, queuedAt: takenAt,
+      idempotencyKey, slug, lines: linesWithNames, staffDiscount, queuedAt: takenAt,
       eventId: eventId ?? undefined, offlineTotalCents: subtotal,
     })
     try {

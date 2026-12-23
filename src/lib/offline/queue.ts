@@ -7,7 +7,16 @@ import { hasIndexedDb, STORES, withStore } from './db'
 export type QueuedStaffOrder = {
   idempotencyKey: string
   slug: string
-  lines: { menuItemId: string; qty: number; isGift: boolean }[]
+  lines: {
+    menuItemId: string
+    qty: number
+    isGift: boolean
+    /** Denormalized at the moment the order was queued, so an unsent order can still show
+     *  its items by name — large, for the waiter to show the counter (B6) — with no menu
+     *  fetch and no dependency on the item still existing or being priced the same. */
+    nameSnapshot?: string
+    unitPriceCents?: number
+  }[]
   staffDiscount: boolean
   /** ISO timestamp the order was first queued on this device — sync sends oldest first, and
    *  resends this as `takenAt` so the server still knows when it was actually taken (B5). */
@@ -19,6 +28,10 @@ export type QueuedStaffOrder = {
   /** Set when the server has definitely rejected this order (not a connectivity problem). It
    *  stays queued and visible rather than being dropped silently; staff can see why and act. */
   lastError?: string
+  /** The waiter showed their phone to the counter and marked this order picked up before it
+   *  ever reached the server (B6). Once this order does reach the server, sync queues the
+   *  matching collect action so the pickup is never lost. */
+  pickedUpOffline?: boolean
 }
 
 export async function saveQueuedOrder(order: QueuedStaffOrder): Promise<void> {
@@ -38,6 +51,15 @@ export async function markQueuedOrderFailed(idempotencyKey: string, error: strin
   )
   if (!existing) return
   await withStore(STORES.pendingOrders, 'readwrite', (store) => store.put({ ...existing, lastError: error }))
+}
+
+export async function markQueuedOrderPickedUp(idempotencyKey: string): Promise<void> {
+  if (!hasIndexedDb()) return
+  const existing = await withStore<QueuedStaffOrder | undefined>(STORES.pendingOrders, 'readonly', (store) =>
+    store.get(idempotencyKey)
+  )
+  if (!existing) return
+  await withStore(STORES.pendingOrders, 'readwrite', (store) => store.put({ ...existing, pickedUpOffline: true }))
 }
 
 export async function listQueuedOrders(): Promise<QueuedStaffOrder[]> {

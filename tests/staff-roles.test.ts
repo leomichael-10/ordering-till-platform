@@ -8,6 +8,7 @@ import { POST as createStaffOrder } from '../src/app/api/staff/orders/route'
 import { GET as myToday } from '../src/app/api/staff/me/today/route'
 import { GET as myOrders } from '../src/app/api/staff/me/orders/route'
 import { POST as cancelOwnOrder } from '../src/app/api/staff/orders/[id]/cancel/route'
+import { POST as collectOwnOrder } from '../src/app/api/staff/orders/[id]/collect/route'
 import { GET as tillLookup } from '../src/app/api/till/lookup/route'
 import { GET as printQueue } from '../src/app/api/till/print-queue/route'
 import { POST as markPrinted } from '../src/app/api/till/orders/[id]/printed/route'
@@ -908,6 +909,58 @@ describe('my orders (a waiter’s own list)', () => {
       idParams(mine.body.id)
     )
     expect(response.status).toBe(409)
+  })
+})
+
+describe('a waiter marks their own order picked up (B6)', () => {
+  it('marks their own unpaid, not-yet-picked-up order as picked up', async () => {
+    const mine = await waiterOrder()
+    const response = await collectOwnOrder(
+      jsonRequest(`/api/staff/orders/${mine.body.id}/collect`, await cookieFor('choco', 'sara'), { slug: 'choco', version: mine.body.version }),
+      idParams(mine.body.id)
+    )
+    expect(response.status).toBe(200)
+    const body = await response.json()
+    expect(body.collectedAt).not.toBeNull()
+    expect(body.collectedBy).toBe('Sara')
+  })
+
+  it('refuses to mark it picked up twice (409)', async () => {
+    const mine = await waiterOrder()
+    const first = await (
+      await collectOwnOrder(
+        jsonRequest(`/api/staff/orders/${mine.body.id}/collect`, await cookieFor('choco', 'sara'), { slug: 'choco', version: mine.body.version }),
+        idParams(mine.body.id)
+      )
+    ).json()
+    const response = await collectOwnOrder(
+      jsonRequest(`/api/staff/orders/${mine.body.id}/collect`, await cookieFor('choco', 'sara'), { slug: 'choco', version: first.version }),
+      idParams(mine.body.id)
+    )
+    expect(response.status).toBe(409)
+    const body = await response.json()
+    expect(body.error).toBe('This order has already been picked up')
+  })
+
+  it("refuses to mark another waiter's order picked up (404)", async () => {
+    const theirs = await waiterOrder('morabba3-9', 'mona')
+    const response = await collectOwnOrder(
+      jsonRequest(`/api/staff/orders/${theirs.body.id}/collect`, await cookieFor('choco', 'sara'), { slug: 'choco', version: theirs.body.version }),
+      idParams(theirs.body.id)
+    )
+    expect(response.status).toBe(404)
+  })
+
+  it('refuses a stale version (409), returning the fresh order', async () => {
+    const mine = await waiterOrder()
+    const response = await collectOwnOrder(
+      jsonRequest(`/api/staff/orders/${mine.body.id}/collect`, await cookieFor('choco', 'sara'), { slug: 'choco', version: mine.body.version + 5 }),
+      idParams(mine.body.id)
+    )
+    expect(response.status).toBe(409)
+    const body = await response.json()
+    expect(body.error).toBe('This order changed')
+    expect(body.order.id).toBe(mine.body.id)
   })
 })
 

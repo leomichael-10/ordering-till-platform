@@ -1,14 +1,21 @@
 'use client'
 
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { backoffDelayMs } from './backoff'
 import { listQueuedOrders, type QueuedStaffOrder } from './queue'
-import { sendQueuedOrders } from './sync'
+import { listQueuedCollects, type QueuedCollect } from './collectQueue'
+import { sendQueuedCollects, sendQueuedOrders } from './sync'
 
 export type OfflineSyncStatus = {
   pending: QueuedStaffOrder[]
+  /** Pickup actions (B6) waiting to reach the server — a waiter's own order, marked picked up
+   *  on their phone, not yet confirmed. */
+  pendingCollects: QueuedCollect[]
   /** True once an attempt has actually failed to reach the server (not just that something is queued). */
   offline: boolean
+  /** Re-reads the queues immediately and tries a send right away, instead of waiting for the
+   *  next timer tick — so a just-queued order or pickup shows up on screen at once. */
+  refresh: () => void
 }
 
 /**
@@ -19,7 +26,9 @@ export type OfflineSyncStatus = {
  */
 export function useOfflineSync(): OfflineSyncStatus {
   const [pending, setPending] = useState<QueuedStaffOrder[]>([])
+  const [pendingCollects, setPendingCollects] = useState<QueuedCollect[]>([])
   const [offline, setOffline] = useState(false)
+  const runSyncRef = useRef<() => void>(() => {})
 
   useEffect(() => {
     let cancelled = false
@@ -28,8 +37,11 @@ export function useOfflineSync(): OfflineSyncStatus {
     let running = false
 
     async function refreshPending() {
-      const list = await listQueuedOrders()
-      if (!cancelled) setPending(list)
+      const [orders, collects] = await Promise.all([listQueuedOrders(), listQueuedCollects()])
+      if (!cancelled) {
+        setPending(orders)
+        setPendingCollects(collects)
+      }
     }
 
     function scheduleNext() {
@@ -41,16 +53,21 @@ export function useOfflineSync(): OfflineSyncStatus {
       if (running || cancelled) return
       running = true
       try {
-        const result = await sendQueuedOrders()
-        if (!result.skipped) {
-          consecutiveFailures = result.networkDown ? consecutiveFailures + 1 : 0
-          if (!cancelled) setOffline(result.networkDown)
+        const orderResult = await sendQueuedOrders()
+        const collectResult = await sendQueuedCollects()
+        const networkDown = (!orderResult.skipped && orderResult.networkDown) || collectResult.networkDown
+        if (!orderResult.skipped) {
+          consecutiveFailures = networkDown ? consecutiveFailures + 1 : 0
+          if (!cancelled) setOffline(networkDown)
         }
         await refreshPending()
       } finally {
         running = false
         if (!cancelled) scheduleNext()
       }
+    }
+    runSyncRef.current = () => {
+      runSync()
     }
 
     refreshPending()
@@ -70,5 +87,5 @@ export function useOfflineSync(): OfflineSyncStatus {
     }
   }, [])
 
-  return { pending, offline }
+  return { pending, pendingCollects, offline, refresh: () => runSyncRef.current() }
 }

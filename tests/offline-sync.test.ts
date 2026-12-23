@@ -1,7 +1,18 @@
 import 'fake-indexeddb/auto'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { listQueuedOrders, removeQueuedOrder, saveQueuedOrder, type QueuedStaffOrder } from '../src/lib/offline/queue'
-import { sendQueuedOrders } from '../src/lib/offline/sync'
+import { listQueuedOrders, markQueuedOrderPickedUp, removeQueuedOrder, saveQueuedOrder, type QueuedStaffOrder } from '../src/lib/offline/queue'
+import { listQueuedCollects, removeQueuedCollect, saveQueuedCollect, type QueuedCollect } from '../src/lib/offline/collectQueue'
+import { sendQueuedCollects, sendQueuedOrders } from '../src/lib/offline/sync'
+
+function collect(overrides: Partial<QueuedCollect> = {}): QueuedCollect {
+  return {
+    orderId: crypto.randomUUID(),
+    slug: 'choco',
+    version: 1,
+    queuedAt: new Date().toISOString(),
+    ...overrides,
+  }
+}
 
 function order(overrides: Partial<QueuedStaffOrder> = {}): QueuedStaffOrder {
   return {
@@ -21,6 +32,7 @@ function jsonResponse(status: number, body: unknown): Response {
 describe('sendQueuedOrders', () => {
   beforeEach(async () => {
     for (const o of await listQueuedOrders()) await removeQueuedOrder(o.idempotencyKey)
+    for (const c of await listQueuedCollects()) await removeQueuedCollect(c.orderId)
   })
 
   afterEach(() => {
@@ -145,5 +157,101 @@ describe('sendQueuedOrders', () => {
     expect(result.skipped).toBe(true)
     expect(fetchMock).not.toHaveBeenCalled()
     expect(await listQueuedOrders()).toHaveLength(1)
+  })
+
+  it('queues the matching collect action once a queued order marked picked up offline sends successfully (B6)', async () => {
+    const a = order()
+    await saveQueuedOrder(a)
+    await markQueuedOrderPickedUp(a.idempotencyKey)
+    vi.stubGlobal('fetch', vi.fn(async () => jsonResponse(201, { id: 'order-123', version: 1 })))
+
+    await sendQueuedOrders()
+
+    const queuedCollects = await listQueuedCollects()
+    expect(queuedCollects).toHaveLength(1)
+    expect(queuedCollects[0]).toMatchObject({ orderId: 'order-123', slug: 'choco', version: 1 })
+  })
+
+  it('never queues a collect action for an order that was not marked picked up offline', async () => {
+    const a = order()
+    await saveQueuedOrder(a)
+    vi.stubGlobal('fetch', vi.fn(async () => jsonResponse(201, { id: 'order-123', version: 1 })))
+
+    await sendQueuedOrders()
+
+    expect(await listQueuedCollects()).toHaveLength(0)
+  })
+})
+
+describe('sendQueuedCollects', () => {
+  beforeEach(async () => {
+    for (const c of await listQueuedCollects()) await removeQueuedCollect(c.orderId)
+  })
+
+  afterEach(() => {
+    vi.unstubAllGlobals()
+  })
+
+  it('sends every queued collect action and removes each once the server confirms it (200)', async () => {
+    const a = collect({ queuedAt: '2026-12-23T10:00:00.000Z' })
+    const b = collect({ queuedAt: '2026-12-23T10:00:01.000Z' })
+    await saveQueuedCollect(a)
+    await saveQueuedCollect(b)
+    vi.stubGlobal('fetch', vi.fn(async () => jsonResponse(200, { id: 'x' })))
+
+    const result = await sendQueuedCollects()
+
+    expect(result).toEqual({ sent: [a.orderId, b.orderId], failed: [], networkDown: false })
+    expect(await listQueuedCollects()).toHaveLength(0)
+  })
+
+  it('sends oldest first', async () => {
+    const newest = collect({ queuedAt: '2026-12-23T10:00:05.000Z' })
+    const oldest = collect({ queuedAt: '2026-12-23T10:00:00.000Z' })
+    await saveQueuedCollect(newest)
+    await saveQueuedCollect(oldest)
+    const sentOrder: string[] = []
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string) => {
+        sentOrder.push(url.split('/').slice(-2, -1)[0])
+        return jsonResponse(200, { id: 'x' })
+      })
+    )
+
+    await sendQueuedCollects()
+
+    expect(sentOrder).toEqual([oldest.orderId, newest.orderId])
+  })
+
+  it('stops the pass and reports networkDown when a request never reaches the server, leaving it and later ones queued', async () => {
+    const a = collect({ queuedAt: '2026-12-23T10:00:00.000Z' })
+    const b = collect({ queuedAt: '2026-12-23T10:00:01.000Z' })
+    await saveQueuedCollect(a)
+    await saveQueuedCollect(b)
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => {
+        throw new TypeError('Failed to fetch')
+      })
+    )
+
+    const result = await sendQueuedCollects()
+
+    expect(result.networkDown).toBe(true)
+    expect(result.sent).toEqual([])
+    const stillQueued = await listQueuedCollects()
+    expect(stillQueued.map((c) => c.orderId).sort()).toEqual([a.orderId, b.orderId].sort())
+  })
+
+  it('removes a queued collect action on any definite rejection — nothing more retrying can do', async () => {
+    const a = collect()
+    await saveQueuedCollect(a)
+    vi.stubGlobal('fetch', vi.fn(async () => jsonResponse(409, { error: 'This order has already been picked up' })))
+
+    const result = await sendQueuedCollects()
+
+    expect(result).toEqual({ sent: [], failed: [a.orderId], networkDown: false })
+    expect(await listQueuedCollects()).toHaveLength(0)
   })
 })

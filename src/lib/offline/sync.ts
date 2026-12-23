@@ -4,6 +4,7 @@
 // reach the server but is rejected is handled per the real response, never by guessing.
 
 import { listQueuedOrders, markQueuedOrderFailed, removeQueuedOrder } from './queue'
+import { listQueuedCollects, removeQueuedCollect, saveQueuedCollect } from './collectQueue'
 
 export type SyncOutcome = {
   sent: string[]
@@ -61,6 +62,20 @@ async function runSendLoop(): Promise<SyncOutcome> {
     if (response.ok) {
       await removeQueuedOrder(order.idempotencyKey)
       sent.push(order.idempotencyKey)
+      if (order.pickedUpOffline) {
+        // The waiter already showed their phone to the counter and marked this picked up
+        // before it ever reached the server (B6) — now that it has a real order id, queue
+        // the matching collect action so that pickup is never lost.
+        const created: { id?: unknown; version?: unknown } = await response.json().catch(() => ({}))
+        if (typeof created.id === 'string' && typeof created.version === 'number') {
+          await saveQueuedCollect({
+            orderId: created.id,
+            slug: order.slug,
+            version: created.version,
+            queuedAt: new Date().toISOString(),
+          })
+        }
+      }
       continue
     }
 
@@ -77,6 +92,46 @@ async function runSendLoop(): Promise<SyncOutcome> {
     // error): stays queued, visibly, with the reason. Never dropped silently.
     await markQueuedOrderFailed(order.idempotencyKey, body?.error ?? `Server error (${response.status})`)
     failed.push(order.idempotencyKey)
+  }
+
+  return { sent, failed, networkDown: false }
+}
+
+export type CollectSyncOutcome = { sent: string[]; failed: string[]; networkDown: boolean }
+
+/**
+ * Drains the pending-collect queue (B6): a waiter marking their own order picked up, resent
+ * until the server confirms it. Same shape as sendQueuedOrders, minus the cross-tab lock — a
+ * duplicate collect attempt is harmless (the version check just turns it into a 409 the server
+ * has already answered), so there is nothing to coordinate between tabs here.
+ */
+export async function sendQueuedCollects(): Promise<CollectSyncOutcome> {
+  const pending = await listQueuedCollects()
+  const sent: string[] = []
+  const failed: string[] = []
+
+  for (const collect of pending) {
+    let response: Response
+    try {
+      response = await fetch(`/api/staff/orders/${collect.orderId}/collect`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ slug: collect.slug, version: collect.version }),
+      })
+    } catch {
+      return { sent, failed, networkDown: true }
+    }
+
+    if (response.ok) {
+      await removeQueuedCollect(collect.orderId)
+      sent.push(collect.orderId)
+      continue
+    }
+
+    // Whatever the rejection (already picked up, the order changed, not found): the server has
+    // spoken and there is nothing more retrying can do, so this is removed either way.
+    await removeQueuedCollect(collect.orderId)
+    failed.push(collect.orderId)
   }
 
   return { sent, failed, networkDown: false }

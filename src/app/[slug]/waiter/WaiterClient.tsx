@@ -6,6 +6,9 @@ import { OrderPad } from '../../../components/staff/OrderPad'
 import { SignOutButton } from '../../../components/staff/SignOutButton'
 import { formatCairoTime, formatPrice, type StaffOrder } from '../../../components/staff/format'
 import { loadSnapshot, saveSnapshot } from '../../../lib/offline/snapshot'
+import { markQueuedOrderPickedUp } from '../../../lib/offline/queue'
+import { saveQueuedCollect } from '../../../lib/offline/collectQueue'
+import { useOfflineSync } from '../../../lib/offline/useOfflineSync'
 
 type Progress = { day: string; ordersTaken: number; salesCents: number; owedOrders: number; owedCents: number }
 type Tab = 'new' | 'mine'
@@ -39,6 +42,10 @@ export function WaiterClient({
   const [ordersError, setOrdersError] = useState<string | null>(null)
   const [cancellingId, setCancellingId] = useState<string | null>(null)
   const [cancelError, setCancelError] = useState<string | null>(null)
+  const offlineSync = useOfflineSync()
+  const { pendingCollects, refresh } = offlineSync
+  // The device's queue isn't scoped to a business — only show this business's own unsent orders.
+  const pending = offlineSync.pending.filter((o) => o.slug === slug)
 
   const loadProgress = useCallback(async () => {
     try {
@@ -103,6 +110,20 @@ export function WaiterClient({
     }
   }
 
+  // The order hasn't even reached the server yet: nothing to send until it does. Sync queues
+  // the matching collect action itself, right after this order's own send succeeds (B6).
+  async function markQueuedPickedUp(idempotencyKey: string) {
+    await markQueuedOrderPickedUp(idempotencyKey)
+    refresh()
+  }
+
+  // The order already synced: queue the pickup like any other staff action — saved offline
+  // first, sent (or retried) by the same sync loop (B6).
+  async function markOrderPickedUp(order: StaffOrder) {
+    await saveQueuedCollect({ orderId: order.id, slug, version: order.version, queuedAt: new Date().toISOString() })
+    refresh()
+  }
+
   return (
     <div className="mx-auto min-h-screen max-w-md bg-neutral-950 p-4 text-neutral-100">
       <header className="mb-4 flex items-start justify-between gap-3 border-b border-white/10 pb-3">
@@ -117,7 +138,7 @@ export function WaiterClient({
           )}
         </div>
         <div className="flex flex-col items-end gap-1">
-          <OfflineStatus />
+          <OfflineStatus status={offlineSync} />
           <SignOutButton slug={slug} className="rounded px-3 py-2 text-sm text-white/60 underline" />
         </div>
       </header>
@@ -195,36 +216,79 @@ export function WaiterClient({
         <div>
           {ordersError && <p className="mb-3 rounded bg-red-950 p-2 text-sm text-red-200">{ordersError}</p>}
           {cancelError && <p role="alert" className="mb-3 text-sm text-red-400">{cancelError}</p>}
+
+          {pending.length > 0 && (
+            <ul className="mb-4 space-y-3">
+              {pending.map((queued) => (
+                <li key={queued.idempotencyKey} className="rounded border-2 border-amber-500 bg-amber-950/40 p-4">
+                  <p className="mb-3 text-center text-base font-bold text-amber-200">
+                    Not sent yet. Show this to the counter.
+                  </p>
+                  <ul className="space-y-2">
+                    {queued.lines.map((line, i) => (
+                      <li key={i} className="flex justify-between text-2xl font-bold text-white">
+                        <span>{line.qty}× {line.nameSnapshot || 'Item'}</span>
+                      </li>
+                    ))}
+                  </ul>
+                  <button
+                    type="button"
+                    disabled={queued.pickedUpOffline === true}
+                    onClick={() => markQueuedPickedUp(queued.idempotencyKey)}
+                    className="mt-4 w-full rounded bg-white px-4 py-3 text-base font-semibold text-black disabled:opacity-60"
+                  >
+                    {queued.pickedUpOffline ? 'Picked up ✓ — will sync once sent' : 'Mark picked up'}
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+
           {orders === null ? (
             <p className="text-sm text-white/60">Loading…</p>
-          ) : orders.length === 0 ? (
+          ) : orders.length === 0 && pending.length === 0 ? (
             <p className="text-sm text-white/60">No orders yet today.</p>
           ) : (
             <ul className="space-y-2">
-              {orders.map((order) => (
-                <li key={order.id} className="rounded border border-white/15 p-3">
-                  <div className="flex items-center justify-between">
-                    <span className="font-semibold">{order.code}</span>
-                    <span className="text-sm text-white/60">{formatCairoTime(order.placedAt)}</span>
-                  </div>
-                  <p className="mt-1 text-sm text-white/70">
-                    {order.lines.reduce((n, l) => n + l.qty, 0)} items · {formatPrice(order.totalCents, currency)}
-                  </p>
-                  <div className="mt-2 flex items-center justify-between">
-                    <span className={statusClassName(order)}>{statusLabel(order)}</span>
-                    {order.status === 'PLACED' && !order.collectedAt && (
-                      <button
-                        type="button"
-                        disabled={cancellingId === order.id}
-                        onClick={() => cancelOrder(order)}
-                        className="rounded bg-red-900/60 px-3 py-1 text-xs font-semibold text-red-100 disabled:opacity-40"
-                      >
-                        {cancellingId === order.id ? 'Cancelling…' : 'Cancel'}
-                      </button>
-                    )}
-                  </div>
-                </li>
-              ))}
+              {orders.map((order) => {
+                const collectSending = pendingCollects.some((c) => c.orderId === order.id)
+                return (
+                  <li key={order.id} className="rounded border border-white/15 p-3">
+                    <div className="flex items-center justify-between">
+                      <span className="font-semibold">{order.code}</span>
+                      <span className="text-sm text-white/60">{formatCairoTime(order.placedAt)}</span>
+                    </div>
+                    <p className="mt-1 text-sm text-white/70">
+                      {order.lines.reduce((n, l) => n + l.qty, 0)} items · {formatPrice(order.totalCents, currency)}
+                    </p>
+                    <div className="mt-2 flex items-center justify-between gap-2">
+                      <span className={statusClassName(order)}>{statusLabel(order)}</span>
+                      <div className="flex gap-2">
+                        {order.status === 'PLACED' && !order.collectedAt && (
+                          <button
+                            type="button"
+                            disabled={cancellingId === order.id}
+                            onClick={() => cancelOrder(order)}
+                            className="rounded bg-red-900/60 px-3 py-1 text-xs font-semibold text-red-100 disabled:opacity-40"
+                          >
+                            {cancellingId === order.id ? 'Cancelling…' : 'Cancel'}
+                          </button>
+                        )}
+                        {order.status === 'PLACED' && !order.collectedAt && (
+                          <button
+                            type="button"
+                            disabled={collectSending}
+                            onClick={() => markOrderPickedUp(order)}
+                            className="rounded bg-white/15 px-3 py-1 text-xs font-semibold text-white disabled:opacity-60"
+                          >
+                            {collectSending ? 'Picked up…' : 'Mark picked up'}
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  </li>
+                )
+              })}
             </ul>
           )}
         </div>

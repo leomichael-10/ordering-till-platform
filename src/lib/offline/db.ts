@@ -3,10 +3,11 @@
 // upgrade handler, so stores never fight over conflicting `indexedDB.open` calls.
 
 export const DB_NAME = 'casheir-offline'
-export const DB_VERSION = 1
+export const DB_VERSION = 2
 export const STORES = {
   pendingOrders: 'pendingOrders',
   snapshots: 'snapshots',
+  pendingCollects: 'pendingCollects',
 } as const
 
 export function hasIndexedDb(): boolean {
@@ -23,6 +24,9 @@ function openDb(): Promise<IDBDatabase> {
       }
       if (!db.objectStoreNames.contains(STORES.snapshots)) {
         db.createObjectStore(STORES.snapshots, { keyPath: 'key' })
+      }
+      if (!db.objectStoreNames.contains(STORES.pendingCollects)) {
+        db.createObjectStore(STORES.pendingCollects, { keyPath: 'orderId' })
       }
     }
     request.onsuccess = () => resolve(request.result)

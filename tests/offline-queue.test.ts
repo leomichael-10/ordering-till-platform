@@ -1,6 +1,14 @@
 import 'fake-indexeddb/auto'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { listQueuedOrders, markQueuedOrderFailed, removeQueuedOrder, requestPersistentStorage, saveQueuedOrder, type QueuedStaffOrder } from '../src/lib/offline/queue'
+import {
+  listQueuedOrders,
+  markQueuedOrderFailed,
+  markQueuedOrderPickedUp,
+  removeQueuedOrder,
+  requestPersistentStorage,
+  saveQueuedOrder,
+  type QueuedStaffOrder,
+} from '../src/lib/offline/queue'
 
 function order(overrides: Partial<QueuedStaffOrder> = {}): QueuedStaffOrder {
   return {
@@ -71,6 +79,20 @@ describe('offline order queue (IndexedDB-backed)', () => {
 
   it('marking a nonexistent order as failed does nothing (never invents a queued order)', async () => {
     await markQueuedOrderFailed('does-not-exist', 'whatever')
+    expect(await listQueuedOrders()).toHaveLength(0)
+  })
+
+  it('marks a queued (unsent) order picked up offline, without removing it from the queue (B6)', async () => {
+    const o = order()
+    await saveQueuedOrder(o)
+    await markQueuedOrderPickedUp(o.idempotencyKey)
+    const listed = await listQueuedOrders()
+    expect(listed).toHaveLength(1)
+    expect(listed[0].pickedUpOffline).toBe(true)
+  })
+
+  it('marking a nonexistent queued order picked up does nothing (never invents a queued order)', async () => {
+    await markQueuedOrderPickedUp('does-not-exist')
     expect(await listQueuedOrders()).toHaveLength(0)
   })
 })
