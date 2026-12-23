@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useState } from 'react'
 import Link from 'next/link'
-import { addItem, cartItemCount, loadCart, reconcileCart, saveCart, setQty, type CartLine } from '../../lib/cart'
+import { addItem, cartItemCount, checkCart, loadCart, saveCart, setQty, type CartLine } from '../../lib/cart'
 import { currentOrderLines, groupMenu } from '../../lib/menuGroups'
 
 type MenuItem = {
@@ -29,6 +29,7 @@ export function MenuPageClient({ slug }: { slug: string }) {
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [cart, setCart] = useState<CartLine[]>([])
+  const [removedNotice, setRemovedNotice] = useState<string | null>(null)
 
   const loadMenu = useCallback(() => {
     fetch(`/api/b/${slug}/menu`)
@@ -39,11 +40,15 @@ export function MenuPageClient({ slug }: { slug: string }) {
       .then((data: MenuResponse) => {
         setMenu(data)
         setError(null)
-        setCart((current) => {
-          const reconciled = reconcileCart(current, new Set(data.items.map((item) => item.id)))
-          if (reconciled.length !== current.length) saveCart(slug, reconciled)
-          return reconciled
-        })
+        // E4: a drink that left the menu or sold out is taken out of the cart, by name.
+        const checked = checkCart(loadCart(slug), data.items)
+        if (checked.removed.length > 0) {
+          saveCart(slug, checked.cart)
+          setRemovedNotice(
+            `Taken out of your order: ${checked.removed.map((r) => `${r.name} (${r.reason === 'sold out' ? 'sold out' : 'no longer on the menu'})`).join(', ')}.`
+          )
+        }
+        setCart(checked.cart)
       })
       .catch(() => setError('Could not load the menu.'))
       .finally(() => setLoading(false))
@@ -75,7 +80,14 @@ export function MenuPageClient({ slug }: { slug: string }) {
   }
 
   if (error || !menu) {
-    return <p className="p-6 text-sm text-red-700 dark:text-red-400">{error ?? 'Could not load the menu.'}</p>
+    return (
+      <div className="p-6">
+        <p role="alert" className="mb-3 text-sm text-red-700 dark:text-red-400">{error ?? 'Could not load the menu.'} Check your connection.</p>
+        <button type="button" onClick={() => { setLoading(true); loadMenu() }} className="min-h-12 rounded bg-foreground px-4 text-background">
+          Try again
+        </button>
+      </div>
+    )
   }
 
   if (!menu.orderingOpen) {
@@ -108,6 +120,10 @@ export function MenuPageClient({ slug }: { slug: string }) {
               </a>
             ))}
           </nav>
+        )}
+
+        {removedNotice && (
+          <p role="status" className="mb-4 rounded bg-amber-100 p-3 text-sm text-amber-900 dark:bg-amber-950 dark:text-amber-100">{removedNotice}</p>
         )}
 
         {current.length > 0 && (
@@ -149,7 +165,7 @@ export function MenuPageClient({ slug }: { slug: string }) {
                             <span className="w-6 text-center font-semibold" aria-live="polite">{qty}</span>
                           </>
                         )}
-                        <button type="button" aria-label={`One more ${item.name}`} onClick={() => update(addItem(cart, item.id))} className="h-12 w-12 rounded-full bg-foreground text-xl text-background">
+                        <button type="button" aria-label={`One more ${item.name}`} onClick={() => update(addItem(cart, item.id, item.name))} className="h-12 w-12 rounded-full bg-foreground text-xl text-background">
                           +
                         </button>
                       </span>

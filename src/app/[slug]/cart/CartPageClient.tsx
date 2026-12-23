@@ -1,14 +1,15 @@
 'use client'
 
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
-import { clearOrderKey, ensureOrderKey, loadCart, reconcileCart, saveCart, setQty, type CartLine } from '../../../lib/cart'
+import { checkCart, clearOrderKey, ensureOrderKey, loadCart, orderLinesFor, saveCart, setQty, type CartLine } from '../../../lib/cart'
 
 type MenuItem = {
   id: string
   name: string
   priceCents: number
+  available: boolean
 }
 
 function formatPrice(cents: number, currency: string): string {
@@ -27,26 +28,39 @@ export function CartPageClient({ slug }: { slug: string }) {
   const [submitting, setSubmitting] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [menuLoadError, setMenuLoadError] = useState(false)
+  // E4: ordering closed (the cart is kept), and drinks taken out of the cart, by name.
+  const [closed, setClosed] = useState(false)
+  const [removedNotice, setRemovedNotice] = useState<string | null>(null)
 
-  useEffect(() => {
-    setCart(loadCart(slug))
+  const loadMenu = useCallback(() => {
+    setLoading(true)
+    setMenuLoadError(false)
     fetch(`/api/b/${slug}/menu`)
       .then((response) => {
         if (!response.ok) throw new Error()
         return response.json()
       })
-      .then((data: { currency: string; items: MenuItem[] }) => {
+      .then((data: { currency: string; orderingOpen: boolean; items: MenuItem[] }) => {
         setItems(data.items)
         setCurrency(data.currency)
-        setCart((current) => {
-          const reconciled = reconcileCart(current, new Set(data.items.map((item) => item.id)))
-          if (reconciled.length !== current.length) saveCart(slug, reconciled)
-          return reconciled
-        })
+        setClosed(!data.orderingOpen)
+        const checked = checkCart(loadCart(slug), data.items)
+        if (checked.removed.length > 0) {
+          saveCart(slug, checked.cart)
+          setRemovedNotice(
+            `Taken out of your order: ${checked.removed.map((r) => `${r.name} (${r.reason === 'sold out' ? 'sold out' : 'no longer on the menu'})`).join(', ')}.`
+          )
+        }
+        setCart(checked.cart)
       })
       .catch(() => setMenuLoadError(true))
       .finally(() => setLoading(false))
   }, [slug])
+
+  useEffect(() => {
+    setCart(loadCart(slug))
+    loadMenu()
+  }, [slug, loadMenu])
 
   function updateQty(menuItemId: string, qty: number) {
     const next = setQty(cart, menuItemId, qty)
@@ -70,7 +84,7 @@ export function CartPageClient({ slug }: { slug: string }) {
       const response = await fetch(`/api/b/${slug}/orders`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ idempotencyKey, lines: cart }),
+        body: JSON.stringify({ idempotencyKey, lines: orderLinesFor(cart) }),
       })
       const body = await response.json()
       if (response.ok) {
@@ -79,7 +93,9 @@ export function CartPageClient({ slug }: { slug: string }) {
         router.push(`/o/${body.token}`)
         return
       }
-      if (response.status === 409 && body.menuItemId) {
+      if (response.status === 409 && body.closed === true) {
+        setClosed(true)
+      } else if (response.status === 409 && body.menuItemId) {
         setError(`${body.name ?? 'That item'} is no longer available and has been removed from your cart.`)
         updateQty(body.menuItemId, 0)
       } else if (response.status === 409 && typeof body.token === 'string') {
@@ -105,12 +121,20 @@ export function CartPageClient({ slug }: { slug: string }) {
   }
 
   if (menuLoadError) {
-    return <p className="p-6 text-sm text-red-700 dark:text-red-400">Could not load your cart. Please try again.</p>
+    return (
+      <div className="p-6">
+        <p role="alert" className="mb-3 text-sm text-red-700 dark:text-red-400">Could not load the menu, so your order cannot be checked yet. Your cart is kept.</p>
+        <button type="button" onClick={loadMenu} className="min-h-12 rounded bg-foreground px-4 text-background">
+          Try again
+        </button>
+      </div>
+    )
   }
 
   if (cart.length === 0) {
     return (
       <div className="p-6">
+        {removedNotice && <p role="status" className="mb-4 rounded bg-amber-100 p-3 text-sm text-amber-900 dark:bg-amber-950 dark:text-amber-100">{removedNotice}</p>}
         <p className="mb-4 text-sm text-black/60 dark:text-white/60">Your cart is empty.</p>
         <Link href={`/${slug}`} className="underline">
           Back to menu
@@ -122,6 +146,12 @@ export function CartPageClient({ slug }: { slug: string }) {
   return (
     <div className="p-6">
       <h1 className="mb-4 text-xl font-semibold">Your order</h1>
+      {removedNotice && <p role="status" className="mb-4 rounded bg-amber-100 p-3 text-sm text-amber-900 dark:bg-amber-950 dark:text-amber-100">{removedNotice}</p>}
+      {closed && (
+        <p role="alert" className="mb-4 rounded bg-black/5 p-3 text-sm font-medium dark:bg-white/10">
+          Ordering is closed right now. Your cart is kept, so you can order as soon as it opens again.
+        </p>
+      )}
 
       <ul className="mb-6 space-y-3">
         {cart.map((line) => {
@@ -161,7 +191,7 @@ export function CartPageClient({ slug }: { slug: string }) {
 
       <button
         onClick={handlePlaceOrder}
-        disabled={submitting || cart.length === 0}
+        disabled={submitting || cart.length === 0 || closed}
         className="w-full rounded bg-foreground px-4 py-3 text-background disabled:opacity-50"
       >
         {submitting ? 'Placing order…' : 'Place order'}

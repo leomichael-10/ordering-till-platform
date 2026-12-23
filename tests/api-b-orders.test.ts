@@ -284,6 +284,8 @@ describe('POST /api/b/[slug]/orders', () => {
     try {
       const response = await orderRequest('choco', { idempotencyKey: crypto.randomUUID(), lines: [{ menuItemId: item.id, qty: 1 }] })
       expect(response.status).toBe(409)
+      // E4: the cart can tell "ordering is closed" apart from any other refusal.
+      expect((await response.json()).closed).toBe(true)
     } finally {
       await prisma.event.update({ where: { id: currentEvent.id }, data: { orderingOpen: true } })
     }

@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { addItem, setQty, cartItemCount, reconcileCart } from '../src/lib/cart'
+import { addItem, setQty, cartItemCount, reconcileCart, checkCart, orderLinesFor } from '../src/lib/cart'
 
 describe('cart', () => {
   it('addItem starts a new line at qty 1', () => {
@@ -38,5 +38,27 @@ describe('cart', () => {
   it('reconcileCart keeps the cart unchanged when every line is still valid', () => {
     const cart = [{ menuItemId: 'a', qty: 1 }]
     expect(reconcileCart(cart, new Set(['a', 'b']))).toEqual(cart)
+  })
+})
+
+describe('checkCart (E4)', () => {
+  const items = [
+    { id: 'a', name: 'Latte', available: true },
+    { id: 'b', name: 'Mocha', available: false },
+  ]
+  it('keeps the name of a drink when it is added', () => {
+    expect(addItem([], 'a', 'Latte')).toEqual([{ menuItemId: 'a', qty: 1, name: 'Latte' }])
+  })
+  it('removes drinks that left the menu or sold out, and names them', () => {
+    const result = checkCart([{ menuItemId: 'a', qty: 1 }, { menuItemId: 'b', qty: 2 }, { menuItemId: 'gone', qty: 1, name: 'Tea' }, { menuItemId: 'gone2', qty: 1 }], items)
+    expect(result.cart).toEqual([{ menuItemId: 'a', qty: 1 }])
+    expect(result.removed).toEqual([
+      { name: 'Mocha', reason: 'sold out' },
+      { name: 'Tea', reason: 'removed' },
+      { name: 'A drink', reason: 'removed' },
+    ])
+  })
+  it('sends only the drink and the quantity to the server', () => {
+    expect(orderLinesFor([{ menuItemId: 'a', qty: 2, name: 'Latte' }])).toEqual([{ menuItemId: 'a', qty: 2 }])
   })
 })

@@ -1,18 +1,44 @@
-export type CartLine = { menuItemId: string; qty: number }
+// `name` is kept so a drink that later leaves the menu can still be named to the customer (E4).
+export type CartLine = { menuItemId: string; qty: number; name?: string }
 
 // Must match isValidCartLine's qty ceiling in src/lib/placeOrder.ts: without this cap a
 // customer who taps "add" (or "+") enough times builds a cart the server will reject outright
 // at checkout, with no way to see or fix which line is over the limit.
 const MAX_LINE_QTY = 99
 
-export function addItem(cart: CartLine[], menuItemId: string): CartLine[] {
+export function addItem(cart: CartLine[], menuItemId: string, name?: string): CartLine[] {
   const existing = cart.find((line) => line.menuItemId === menuItemId)
   if (existing) {
     return cart.map((line) =>
       line.menuItemId === menuItemId ? { ...line, qty: Math.min(line.qty + 1, MAX_LINE_QTY) } : line
     )
   }
-  return [...cart, { menuItemId, qty: 1 }]
+  return [...cart, name === undefined ? { menuItemId, qty: 1 } : { menuItemId, qty: 1, name }]
+}
+
+/**
+ * E4: drops drinks that left the menu or sold out since they were added, and names them, so
+ * the customer sees what changed instead of a cart that quietly shrank.
+ */
+export function checkCart(
+  cart: CartLine[],
+  items: { id: string; name: string; available: boolean }[]
+): { cart: CartLine[]; removed: { name: string; reason: 'removed' | 'sold out' }[] } {
+  const byId = new Map(items.map((item) => [item.id, item]))
+  const kept: CartLine[] = []
+  const removed: { name: string; reason: 'removed' | 'sold out' }[] = []
+  for (const line of cart) {
+    const item = byId.get(line.menuItemId)
+    if (!item) removed.push({ name: line.name ?? 'A drink', reason: 'removed' })
+    else if (!item.available) removed.push({ name: item.name, reason: 'sold out' })
+    else kept.push(line)
+  }
+  return { cart: kept, removed }
+}
+
+/** What the server is sent: only the drink and the quantity. */
+export function orderLinesFor(cart: CartLine[]): { menuItemId: string; qty: number }[] {
+  return cart.map(({ menuItemId, qty }) => ({ menuItemId, qty }))
 }
 
 export function setQty(cart: CartLine[], menuItemId: string, qty: number): CartLine[] {

@@ -51,3 +51,45 @@ test('the menu refreshes when the customer comes back to it (E3)', async ({ page
     await db.menuItem.update({ where: { id: first.id }, data: { priceCents: first.priceCents } })
   }
 })
+
+test('the menu offers Try again when it fails to load (E4)', async ({ page }) => {
+  let fail = true
+  await page.route('**/api/b/choco/menu', (route) => (fail ? route.abort('connectionrefused') : route.continue()))
+  await page.goto('/choco')
+  await expect(page.locator('p[role="alert"]')).toContainText('Could not load the menu')
+  fail = false
+  await page.getByRole('button', { name: 'Try again' }).click()
+  await expect(page.getByRole('button', { name: /^One more / }).first()).toBeVisible()
+})
+
+test('the cart says clearly when ordering is closed, and keeps the cart (E4)', async ({ page }) => {
+  const [first] = await chocoItems()
+  const account = await db.account.findUniqueOrThrow({ where: { slug: 'choco' } })
+  const event = await db.event.findFirstOrThrow({ where: { accountId: account.id, isCurrent: true } })
+  await page.goto('/choco')
+  await page.getByRole('button', { name: `One more ${first.name}` }).click()
+  try {
+    await db.event.update({ where: { id: event.id }, data: { orderingOpen: false } })
+    await page.goto('/choco/cart')
+    await expect(page.getByRole('alert').filter({ hasText: 'Ordering is closed right now' })).toBeVisible()
+    await expect(page.getByRole('button', { name: 'Place order' })).toBeDisabled()
+    await expect(page.getByText(first.name)).toBeVisible()
+  } finally {
+    await db.event.update({ where: { id: event.id }, data: { orderingOpen: true } })
+  }
+})
+
+test('the cart names a drink that sold out after it was added (E4)', async ({ page }) => {
+  const [first, second] = await chocoItems()
+  await page.goto('/choco')
+  await page.getByRole('button', { name: `One more ${first.name}` }).click()
+  await page.getByRole('button', { name: `One more ${second.name}` }).click()
+  try {
+    await db.menuItem.update({ where: { id: second.id }, data: { available: false } })
+    await page.goto('/choco/cart')
+    await expect(page.getByRole('status')).toContainText(`${second.name} (sold out)`)
+    await expect(page.getByText(first.name)).toBeVisible()
+  } finally {
+    await db.menuItem.update({ where: { id: second.id }, data: { available: true } })
+  }
+})

@@ -78,7 +78,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ slu
 
   const currentEvent = await prisma.event.findFirst({ where: { accountId: account.id, isCurrent: true } })
   if (!currentEvent || !currentEvent.orderingOpen) {
-    return NextResponse.json({ error: 'Ordering is closed for this business right now' }, { status: 409 })
+    return NextResponse.json({ error: 'Ordering is closed for this business right now', closed: true }, { status: 409 })
   }
 
   const resolved = await resolveCartLines(account.id, lines)
