@@ -53,3 +53,33 @@ export function saveCart(slug: string, cart: CartLine[]): void {
     // localStorage unavailable (private browsing, quota) — cart just won't persist across reloads
   }
 }
+
+/**
+ * The idempotency key for this slug's not-yet-placed order (B11: "a retry never makes two
+ * orders"). Persisted rather than generated fresh per page load: a customer whose "Place
+ * order" tap succeeded on the server but whose response never arrived (a dropped connection,
+ * a reload before it returned) must retry with the SAME key, or the server has no way to tell
+ * the retry apart from a second, genuine order for the same cart.
+ */
+export function ensureOrderKey(slug: string): string {
+  try {
+    const existing = localStorage.getItem(`orderKey:${slug}`)
+    if (existing) return existing
+    const key = crypto.randomUUID()
+    localStorage.setItem(`orderKey:${slug}`, key)
+    return key
+  } catch {
+    // localStorage unavailable — fall back to a key that is at least stable for this page load.
+    return crypto.randomUUID()
+  }
+}
+
+/** Called once an order under this key has actually been placed, so the NEXT order this
+ *  customer starts (an empty cart, items added fresh) gets a key of its own. */
+export function clearOrderKey(slug: string): void {
+  try {
+    localStorage.removeItem(`orderKey:${slug}`)
+  } catch {
+    // ignore
+  }
+}

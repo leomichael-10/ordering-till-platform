@@ -3,7 +3,7 @@
 import { useEffect, useState } from 'react'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
-import { loadCart, reconcileCart, saveCart, setQty, type CartLine } from '../../../lib/cart'
+import { clearOrderKey, ensureOrderKey, loadCart, reconcileCart, saveCart, setQty, type CartLine } from '../../../lib/cart'
 
 type MenuItem = {
   id: string
@@ -21,7 +21,9 @@ export function CartPageClient({ slug }: { slug: string }) {
   const [items, setItems] = useState<MenuItem[]>([])
   const [currency, setCurrency] = useState('EGP')
   const [loading, setLoading] = useState(true)
-  const [idempotencyKey] = useState(() => crypto.randomUUID())
+  // Persisted per slug (B11), not freshly generated per page load: a reload before a
+  // successful response arrives must retry under the SAME key, never a different one.
+  const [idempotencyKey] = useState(() => ensureOrderKey(slug))
   const [submitting, setSubmitting] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [menuLoadError, setMenuLoadError] = useState(false)
@@ -73,12 +75,21 @@ export function CartPageClient({ slug }: { slug: string }) {
       const body = await response.json()
       if (response.ok) {
         saveCart(slug, [])
+        clearOrderKey(slug)
         router.push(`/o/${body.token}`)
         return
       }
       if (response.status === 409 && body.menuItemId) {
         setError(`${body.name ?? 'That item'} is no longer available and has been removed from your cart.`)
         updateQty(body.menuItemId, 0)
+      } else if (response.status === 409 && typeof body.token === 'string') {
+        // This key already names a real order (B4) — almost always THIS retry's own earlier
+        // attempt, whose response never arrived. Either way the server has already spoken:
+        // go to that order rather than leaving the customer stuck on a dead-end error.
+        saveCart(slug, [])
+        clearOrderKey(slug)
+        router.push(`/o/${body.token}`)
+        return
       } else {
         setError(body.error ?? 'Could not place the order. Please try again.')
       }
