@@ -17,6 +17,7 @@ import { useOfflineSync } from '../../../lib/offline/useOfflineSync'
 import { createPrintPoller } from '../../../lib/printPoller'
 import { LIST_POLL_MS, PRINT_POLL_MS } from '../../../lib/tillPolling'
 import { removeQueuedTillAction, saveQueuedTillAction } from '../../../lib/offline/tillActionQueue'
+import { SessionExpiryGuard } from '../../../components/staff/SessionExpiryGuard'
 
 
 type PrintJob = { order: StaffOrder; manual: boolean }
@@ -474,6 +475,7 @@ export function TillClient({
 
   return (
     <div className="min-h-screen bg-neutral-950 p-4 text-neutral-100">
+      <SessionExpiryGuard slug={slug} />
       <style>{`
         #print-area { display: none; }
         @media print {

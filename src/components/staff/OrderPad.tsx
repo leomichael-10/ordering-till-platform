@@ -1,12 +1,13 @@
 'use client'
 
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { formatPrice, type StaffOrder } from './format'
 import { removeQueuedOrder, requestPersistentStorage, saveQueuedOrder } from '../../lib/offline/queue'
 import { loadSnapshot, saveSnapshot } from '../../lib/offline/snapshot'
 import { generateDeviceCode } from '../../lib/offline/deviceCode'
 import { computeTotals } from '../../lib/totals'
 import { ChangeCalculator } from './ChangeCalculator'
+import { MENU_REFRESH_MS, reconcileCart } from '../../lib/menuRefresh'
 import { cartToOrderLines, changeCartQty, changeGiftQty, type GiftCartLine } from '../../lib/giftSplit'
 
 type MenuItem = { id: string; name: string; category: string | null; priceCents: number; available: boolean }
@@ -58,6 +59,13 @@ export function OrderPad({
   const [error, setError] = useState<string | null>(null)
   // One key per cart, so a double tap or a retry after a dropped connection never makes two orders.
   const [idempotencyKey, setIdempotencyKey] = useState(() => crypto.randomUUID())
+  // C12: drinks dropped from the cart by a menu refresh (removed or sold out meanwhile).
+  const [removedNotice, setRemovedNotice] = useState<string | null>(null)
+  const itemsRef = useRef<MenuItem[]>([])
+  const cartRef = useRef<Record<string, GiftCartLine>>({})
+  useEffect(() => {
+    cartRef.current = cart
+  }, [cart])
 
   async function loadMenu() {
     const snapshotKey = `menu:${slug}`
@@ -71,6 +79,14 @@ export function OrderPad({
       // The discount % is staff-only, so it comes from its own endpoint (C6).
       const { staffDiscountPct } = (await pricingResponse.json()) as { staffDiscountPct: number }
       const body = { ...menu, staffDiscountPct }
+      const previous = itemsRef.current
+      itemsRef.current = body.items
+      const reconciled = reconcileCart(cartRef.current, previous, body.items)
+      if (reconciled.removed.length > 0) {
+        cartRef.current = reconciled.cart
+        setCart(reconciled.cart)
+        setRemovedNotice(`No longer available, removed from this order: ${reconciled.removed.join(', ')}.`)
+      }
       setItems(body.items)
       setEventId(body.eventId)
       setCodePrefix(body.codePrefix)
@@ -87,6 +103,7 @@ export function OrderPad({
         staffDiscountPct: number
       }>(snapshotKey)
       if (snapshot) {
+        itemsRef.current = snapshot.data.items
         setItems(snapshot.data.items)
         setEventId(snapshot.data.eventId)
         setCodePrefix(snapshot.data.codePrefix)
@@ -100,6 +117,9 @@ export function OrderPad({
 
   useEffect(() => {
     loadMenu()
+    // C12: keep the menu fresh (prices, sold out) without touching the cart.
+    const timer = setInterval(loadMenu, MENU_REFRESH_MS)
+    return () => clearInterval(timer)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [slug])
 
@@ -193,6 +213,14 @@ export function OrderPad({
         }),
       })
       const body = await response.json()
+      if (response.status === 401) {
+        // C12: signed out. The order stays saved on this device and sends after sign-in.
+        setCart({})
+        setStaffDiscount(false)
+        setIdempotencyKey(crypto.randomUUID())
+        setError('Signed out. The order is saved on this device and will send after you sign in.')
+        return
+      }
       await removeQueuedOrder(idempotencyKey)
       if (response.status === 201) {
         setCart({})
@@ -311,6 +339,13 @@ export function OrderPad({
           {totals.discountCents > 0 && (<><dt>Discount ({staffDiscountPct}%)</dt><dd className="text-right">−{formatPrice(totals.discountCents, currency)}</dd></>)}
           <dt className="font-bold">Total</dt><dd className="text-right font-bold">{formatPrice(totals.totalCents, currency)}</dd>
         </dl>
+      )}
+
+      {removedNotice && (
+        <p role="status" className="mb-3 rounded bg-amber-900/50 p-2 text-sm text-amber-100">
+          {removedNotice}{' '}
+          <button type="button" onClick={() => setRemovedNotice(null)} className="underline">OK</button>
+        </p>
       )}
 
       {immediatePay && lines.length > 0 && <ChangeCalculator totalCents={totals.totalCents} currency={currency} />}

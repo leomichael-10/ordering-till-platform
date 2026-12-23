@@ -10,6 +10,7 @@ import { loadSnapshot, saveSnapshot } from '../../../lib/offline/snapshot'
 import { markQueuedOrderPickedUp } from '../../../lib/offline/queue'
 import { saveQueuedCollect } from '../../../lib/offline/collectQueue'
 import { useOfflineSync } from '../../../lib/offline/useOfflineSync'
+import { SessionExpiryGuard } from '../../../components/staff/SessionExpiryGuard'
 
 type Progress = { day: string; ordersTaken: number; salesCents: number; owedOrders: number; owedCents: number }
 type Tab = 'new' | 'mine'
@@ -140,6 +141,7 @@ export function WaiterClient({
 
   return (
     <div className="mx-auto min-h-screen max-w-md bg-neutral-950 p-4 text-neutral-100">
+      <SessionExpiryGuard slug={slug} />
       <header className="mb-4 flex items-start justify-between gap-3 border-b border-white/10 pb-3">
         <div>
           <p className="text-sm text-white/60">{businessName}</p>

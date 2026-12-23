@@ -3,6 +3,7 @@
 import Link from 'next/link'
 import { createContext, useContext, useState } from 'react'
 import { SignOutButton } from '../../../components/staff/SignOutButton'
+import { SessionExpiryGuard } from '../../../components/staff/SessionExpiryGuard'
 
 const TABS = [
   { href: 'menu', label: 'Menu' },
@@ -33,6 +34,7 @@ export function AdminShell({
 
   return (
     <div className="min-h-screen p-4 sm:p-8">
+      <SessionExpiryGuard slug={slug} />
       <header className="mb-6 flex flex-wrap items-center justify-between gap-4 border-b border-black/10 pb-4 dark:border-white/10">
         <div>
           <p className="text-sm text-black/60 dark:text-white/60">Signed in as {displayName}</p>

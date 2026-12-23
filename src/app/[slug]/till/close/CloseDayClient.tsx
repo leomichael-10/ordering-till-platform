@@ -5,6 +5,7 @@ import Link from 'next/link'
 import { formatCairoTime, formatPrice } from '../../../../components/staff/format'
 import { parseMoneyToCents } from '../../../../lib/money'
 import type { DayOrderBrief, DaySummary, PersonTotal } from '../../../../lib/dayClose'
+import { SessionExpiryGuard } from '../../../../components/staff/SessionExpiryGuard'
 
 type Close = {
   dayLabel: string
@@ -115,6 +116,7 @@ export function CloseDayClient({ slug, currency, businessName }: { slug: string;
 
   return (
     <main className="mx-auto min-h-screen max-w-2xl bg-neutral-950 p-4 text-white">
+      <SessionExpiryGuard slug={slug} />
       <header className="mb-4 flex flex-wrap items-center justify-between gap-3 border-b border-white/10 pb-3">
         <div>
           <h1 className="text-lg font-semibold">{businessName} · Close the day</h1>

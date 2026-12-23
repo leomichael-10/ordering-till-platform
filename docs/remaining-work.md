@@ -85,7 +85,8 @@ Sign-out, `mustChangePassword` in the API, `/api/session/refresh`, rate limits, 
   Proof: tests/staff-roles.test.ts (`refuses to void a paid order without a reason (C10)`, `voids an unpaid order without a reason (C10)`); tests/void-rules.test.ts; e2e/till.spec.ts (dialog, 24px+ below Cash taken). src/components/ui/Dialog.tsx, VoidDialog.tsx.
 - [x] **C11. Change calculator.** Optional "Cash received" that shows the change. Not stored.
   Proof: tests/money.test.ts (`changeDue (C11)`); e2e/till.spec.ts (`cash received shows the change and is never sent (C11)`). On the pay card, counter pad and waiter group pay.
-- [ ] **C12. Menu refresh and session.** The staff menu refreshes every 30 seconds without losing the cart and names removed drinks. Every 401 leads to sign-in without losing orders.
+- [x] **C12. Menu refresh and session.** The staff menu refreshes every 30 seconds without losing the cart and names removed drinks. Every 401 leads to sign-in without losing orders.
+  Proof: tests/menu-refresh.test.ts (`reconcileCart (C12)`), tests/session-expiry.test.ts; e2e/session.spec.ts (refresh names a sold-out drink and keeps the cart; 401 -> sign-in -> order sent once). Fixed: OrderPad dropped the queued order on a 401.
 
 ## Part D: Daily closing and report
 

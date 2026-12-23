@@ -3,6 +3,7 @@
 import { useState } from 'react'
 import { useParams, useRouter } from 'next/navigation'
 import { homePathFor } from '../../../lib/roles'
+import { safeNextPath } from '../../../lib/sessionExpiry'
 import type { StaffRole } from '../../../lib/session'
 import { AuthCard, authButtonClass, authErrorClass, authFieldClass, authLabelClass } from '../../../components/auth/AuthCard'
 
@@ -46,7 +47,8 @@ export default function StaffSignInPage() {
       if (mustChangePassword) {
         router.push(`/${slug}/change-password`)
       } else {
-        router.push(homePathFor(slug, role))
+        // C12: back to the screen the expired session was on, if it is in this business.
+        router.push(safeNextPath(slug, new URLSearchParams(window.location.search).get('next')) ?? homePathFor(slug, role))
       }
     } catch {
       setError('No connection. Please try again.')
