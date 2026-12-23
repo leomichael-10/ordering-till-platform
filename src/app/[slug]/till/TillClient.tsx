@@ -13,9 +13,9 @@ import { formatCairoTime, formatPrice, takenByLabel, type StaffOrder } from '../
 import { loadSnapshot, saveSnapshot } from '../../../lib/offline/snapshot'
 import { useOfflineSync } from '../../../lib/offline/useOfflineSync'
 import { createPrintPoller } from '../../../lib/printPoller'
+import { LIST_POLL_MS, PRINT_POLL_MS } from '../../../lib/tillPolling'
 import { removeQueuedTillAction, saveQueuedTillAction } from '../../../lib/offline/tillActionQueue'
 
-const PRINT_POLL_MS = 3000
 
 type PrintJob = { order: StaffOrder; manual: boolean }
 
@@ -33,7 +33,6 @@ function minutesWaiting(placedAt: string): string {
   const minutes = Math.max(0, Math.floor((Date.now() - new Date(placedAt).getTime()) / 60_000))
   return minutes < 1 ? 'just now' : `${minutes} min`
 }
-const LIST_POLL_MS = 5000
 
 /** A short alert beep for an order that just arrived late (B7) — synthesized, so it needs no
  *  audio file and still works with the till offline. Silently does nothing if the browser

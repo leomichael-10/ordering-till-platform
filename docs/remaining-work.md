@@ -66,7 +66,8 @@ Sign-out, `mustChangePassword` in the API, `/api/session/refresh`, rate limits, 
 
 ## Part C: Cashier
 
-- [ ] **C1. Phone and laptop together.** The same cashier login works on both at once. A change on one shows on the other within 5 seconds.
+- [x] **C1. Phone and laptop together.** The same cashier login works on both at once. A change on one shows on the other within 5 seconds.
+  Proof: tests/c1-two-devices.test.ts (`one cashier on a phone and a laptop at once (C1)`); lists and print queue poll every 3s (src/lib/tillPolling.ts).
 - [x] **C2. Scan on the phone.** One large Scan button. After a scan the order opens, he can edit it, sees the exact cash and taps Paid, and the laptop prints it. Then he is one tap from the next scan. Use `BarcodeDetector` where it exists and `@zxing/browser` elsewhere, loaded only when needed, because iPhones do not have `BarcodeDetector`. Use the back camera. If the camera is blocked, say so and offer the code box.
   Proof: tests/qr-decoder.test.ts (`chooseDecoder (C2)`, `the camera (C2)`); UI in src/components/staff/QrScanner.tsx and TillClient (Scan, Scan next).
 - [x] **C3. Laptop without a camera.** Remove the camera button on wide screens. Keep a search box for the code, with or without the prefix.
