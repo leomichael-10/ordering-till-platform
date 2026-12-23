@@ -5,6 +5,8 @@ import { defineConfig } from 'vitest/config'
 export default defineConfig(({ mode }) => ({
   test: {
     environment: 'node',
+    // e2e/ holds the Playwright browser tests (B12), run by `npm run test:e2e`.
+    exclude: ['**/node_modules/**', 'e2e/**'],
     // Real round trips to a remote dev Postgres branch; a test with many sequential ones can
     // occasionally outrun a tighter budget when the branch is slow to respond.
     testTimeout: 60000,

@@ -238,6 +238,11 @@ export function OrderPad({
         return
       }
       if (localTicket) onLocalTicketReady?.(localTicket)
+      // Safely queued under this key: start the next order fresh, with a new key, so the next
+      // offline order is a separate order instead of overwriting this one (B12).
+      setCart({})
+      setStaffDiscount(false)
+      setIdempotencyKey(crypto.randomUUID())
       // The request never reached the server, but it IS safely on this device: Part B3's sync
       // engine sends it automatically once the connection returns — it is not lost. If this
       // was a counter order, it already printed above regardless (B8), and sync will silently

@@ -12,7 +12,8 @@
     "prisma:seed": "tsx prisma/seed.ts",
     "test": "vitest run",
     "admin:create": "tsx scripts/create-admin.ts",
-    "test:neon": "vitest run --mode neon"
+    "test:neon": "vitest run --mode neon",
+    "test:e2e": "next build && playwright test"
   },
   "dependencies": {
     "@prisma/client": "^6.19.3",
@@ -27,6 +28,7 @@
   },
   "devDependencies": {
     "@eslint/eslintrc": "^3",
+    "@playwright/test": "^1.66.1",
     "@tailwindcss/postcss": "^4",
     "@types/node": "^22",
     "@types/qrcode": "^1.5.6",
