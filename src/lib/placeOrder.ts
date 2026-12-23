@@ -44,10 +44,13 @@ export type PlaceOrderInput = {
   idempotencyKey: string
   lines: ResolvedLine[]
   /**
-   * Set for an order a waiter or cashier rings up after taking the cash: it is created PAID,
-   * stamped with who created and who was paid. Left out for a customer's own order (PLACED).
+   * Set for an order a waiter or cashier rings up, stamped with who created it. A counter
+   * order (cashier or owner, cash already in hand) is created PAID immediately
+   * (`immediatePay: true`). A waiter's table order is created PLACED, unpaid, until the
+   * cashier later takes the cash (`immediatePay: false`). Left out entirely for a customer's
+   * own order (PLACED, no creator).
    */
-  takenBy?: { userId: string; staffDiscount: boolean; discountPct: number }
+  takenBy?: { userId: string; staffDiscount: boolean; discountPct: number; immediatePay: boolean }
 }
 
 export type PlaceOrderResult =
@@ -97,7 +100,9 @@ export async function placeOrder(input: PlaceOrderInput): Promise<PlaceOrderResu
             discountCents: totals.discountCents,
             totalCents: totals.totalCents,
             ...(takenBy
-              ? { status: 'PAID' as const, createdById: takenBy.userId, paidById: takenBy.userId, paidAt: now }
+              ? takenBy.immediatePay
+                ? { status: 'PAID' as const, createdById: takenBy.userId, paidById: takenBy.userId, paidAt: now }
+                : { createdById: takenBy.userId }
               : {}),
           },
         })

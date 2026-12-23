@@ -36,7 +36,13 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
 
   const order = await prisma.order.findFirst({ where: { id, accountId }, include: staffOrderInclude })
   if (!order) return NextResponse.json({ error: 'Not found' }, { status: 404 })
-  if (updated.count === 1) return NextResponse.json(serializeStaffOrder(order))
+  if (updated.count === 1) {
+    // Already printed once: the old ticket no longer matches, so queue a CANCELLED reprint.
+    if (order.printedAt) {
+      await prisma.order.update({ where: { id }, data: { reprintReason: 'CANCELLED' } })
+    }
+    return NextResponse.json(serializeStaffOrder(order))
+  }
 
   const reasonMessage =
     order.status === 'CANCELLED'

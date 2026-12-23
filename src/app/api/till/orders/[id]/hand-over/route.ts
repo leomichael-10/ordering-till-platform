@@ -4,7 +4,11 @@ import { readJson } from '../../../../../../lib/apiErrors'
 import { tillStaff } from '../../../../../../lib/tillRoute'
 import { serializeStaffOrder, staffOrderInclude } from '../../../../../../lib/staffOrderView'
 
-/** The cashier has scanned the QR and handed the drinks over. Works once per order. */
+/**
+ * Picks up the drinks: scanning the QR, or a waiter coming to the counter. Works once per
+ * order. A customer's own order must be paid first; a waiter's table order can be picked up
+ * before it is paid (pickup and payment are separate facts, in either order).
+ */
 export async function POST(request: Request, { params }: { params: Promise<{ id: string }> }) {
   const { id } = await params
   const body = await readJson<{ slug?: unknown }>(request)
@@ -13,7 +17,12 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
   const { accountId, userId } = auth.staff
 
   const updated = await prisma.order.updateMany({
-    where: { id, accountId, status: 'PAID', collectedAt: null },
+    where: {
+      id,
+      accountId,
+      collectedAt: null,
+      OR: [{ status: 'PAID' }, { status: 'PLACED', createdBy: { role: 'WAITER' } }],
+    },
     data: { collectedAt: new Date(), collectedById: userId, version: { increment: 1 } },
   })
 
@@ -21,6 +30,6 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
   if (!order) return NextResponse.json({ error: 'Not found' }, { status: 404 })
   if (updated.count === 1) return NextResponse.json(serializeStaffOrder(order))
 
-  const reason = order.status !== 'PAID' ? 'This order has not been paid' : 'This order was already handed over'
+  const reason = order.collectedAt ? 'This order was already handed over' : 'This order has not been paid'
   return NextResponse.json({ error: reason, order: serializeStaffOrder(order) }, { status: 409 })
 }

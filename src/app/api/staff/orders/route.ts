@@ -6,9 +6,11 @@ import { isValidCart, placeOrder, resolveCartLines } from '../../../../lib/place
 import { serializeStaffOrder, staffOrderInclude } from '../../../../lib/staffOrderView'
 
 /**
- * A waiter (at a table) or a cashier (at the counter) rings up an order after taking the cash.
- * The order is created PAID and stamped with who took it; the customer gets its QR, and the
- * cashier's laptop prints it. Works even when customer self-ordering is closed.
+ * A waiter (at a table) or a cashier/owner (at the counter) takes an order. A counter order is
+ * already paid in cash, so it is created PAID at once and the laptop prints it straight away.
+ * A waiter's table order is created PLACED (unpaid): the laptop prints it on arrival, and the
+ * waiter collects the cash from the cashier later, alone or with their other unpaid orders.
+ * Works even when customer self-ordering is closed.
  */
 export async function POST(request: Request) {
   const body = await readJson<{ slug?: unknown; idempotencyKey?: unknown; lines?: unknown; staffDiscount?: unknown }>(request)
@@ -58,7 +60,12 @@ export async function POST(request: Request) {
     eventId: currentEvent.id,
     idempotencyKey,
     lines: staffLines,
-    takenBy: { userId: staff.userId, staffDiscount: body.staffDiscount === true, discountPct: currentEvent.staffDiscountPct },
+    takenBy: {
+      userId: staff.userId,
+      staffDiscount: body.staffDiscount === true,
+      discountPct: currentEvent.staffDiscountPct,
+      immediatePay: staff.role !== 'WAITER',
+    },
   })
   if (result.kind === 'not-found') {
     return NextResponse.json({ error: 'Not found' }, { status: 404 })

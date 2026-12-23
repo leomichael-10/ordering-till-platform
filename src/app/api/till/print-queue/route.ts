@@ -3,7 +3,11 @@ import { prisma } from '../../../../lib/prisma'
 import { tillStaff } from '../../../../lib/tillRoute'
 import { serializeStaffOrder, staffOrderInclude } from '../../../../lib/staffOrderView'
 
-/** Paid orders in the current event that no till has printed yet, oldest first. */
+/**
+ * Orders in the current event waiting for a first print or a reprint, oldest first: a paid
+ * order (customer or counter), a waiter's table order the moment it arrives (unpaid), or any
+ * order already printed once whose ticket no longer matches (reprintReason set).
+ */
 export async function GET(request: Request) {
   const auth = await tillStaff(request, new URL(request.url).searchParams.get('slug'))
   if ('response' in auth) return auth.response
@@ -13,9 +17,17 @@ export async function GET(request: Request) {
   if (!currentEvent) return NextResponse.json({ orders: [] })
 
   const orders = await prisma.order.findMany({
-    where: { accountId, eventId: currentEvent.id, status: 'PAID', printedAt: null },
+    where: {
+      accountId,
+      eventId: currentEvent.id,
+      OR: [
+        { status: 'PAID', printedAt: null },
+        { status: 'PLACED', createdBy: { role: 'WAITER' }, printedAt: null },
+        { reprintReason: { not: null } },
+      ],
+    },
     include: staffOrderInclude,
-    orderBy: { paidAt: 'asc' },
+    orderBy: { placedAt: 'asc' },
     take: 20,
   })
   return NextResponse.json({ orders: orders.map(serializeStaffOrder) })

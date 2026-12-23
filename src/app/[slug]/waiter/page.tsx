@@ -30,6 +30,7 @@ export default async function WaiterPage({ params }: { params: Promise<{ slug: s
       businessName={account.name}
       currency={account.currency}
       canGift={staff.role === 'OWNER'}
+      immediatePay={staff.role !== 'WAITER'}
     />
   )
 }

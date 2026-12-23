@@ -127,6 +127,11 @@ model Order {
   // Set by staff when voiding an order; left null for the lazy 30-minute auto-cancel of an
   // uncollected self-order, which has no staff member and no reason to record.
   cancelReason   String?
+  // Set when an already-printed order changes in a way the printed ticket no longer reflects
+  // (voided after printing; later, edited after printing). The till's print queue treats a
+  // non-null value as a fresh, one-shot print job alongside the normal "first print" one;
+  // claiming it (same printed-claim mechanism) clears it back to null.
+  reprintReason  String?
   // The staff member who rang the order up (a waiter at a table or a cashier at the counter).
   // Null means the customer placed it themselves on /[slug]. Per-staff sales, and any future
   // daily target, are counted on this column.

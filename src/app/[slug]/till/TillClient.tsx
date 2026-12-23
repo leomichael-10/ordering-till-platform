@@ -163,7 +163,7 @@ export function TillClient({
     [slug]
   )
 
-  async function act(path: 'hand-over' | 'pay' | 'void', extra?: Record<string, unknown>) {
+  async function act(path: 'hand-over' | 'hand-over/undo' | 'pay' | 'void', extra?: Record<string, unknown>) {
     if (!found || busy) return
     setBusy(true)
     try {
@@ -175,7 +175,15 @@ export function TillClient({
       const body = await response.json()
       if (response.ok) {
         setFound(body as StaffOrder)
-        setLookupMessage(path === 'hand-over' ? 'Handed over.' : path === 'pay' ? 'Paid. It will print now.' : 'Voided.')
+        setLookupMessage(
+          path === 'hand-over'
+            ? 'Handed over.'
+            : path === 'hand-over/undo'
+              ? 'Hand-over undone.'
+              : path === 'pay'
+                ? 'Paid. It will print now.'
+                : 'Voided.'
+        )
       } else {
         if (body.order) setFound(body.order as StaffOrder)
         setLookupMessage(body.error ?? 'That did not work')
@@ -289,12 +297,17 @@ export function TillClient({
                 {formatPrice(found.totalCents, currency)} · {found.status === 'PAID' ? 'paid' : 'not paid yet'}
               </p>
               <div className="flex flex-wrap gap-2">
-                {found.status === 'PAID' && !found.collectedAt && (
+                {!found.collectedAt && (found.status === 'PAID' || (found.status === 'PLACED' && found.takenBy?.role === 'WAITER')) && (
                   <button type="button" disabled={busy} onClick={() => act('hand-over')} className="rounded bg-emerald-600 px-4 py-3 font-semibold text-white">
                     Hand over
                   </button>
                 )}
-                {(found.status === 'PLACED' || found.status === 'CLAIMED') && (
+                {found.collectedAt && Date.now() - new Date(found.collectedAt).getTime() < 60_000 && (
+                  <button type="button" disabled={busy} onClick={() => act('hand-over/undo')} className="rounded bg-white/10 px-4 py-3 font-semibold text-white">
+                    Undo hand-over
+                  </button>
+                )}
+                {found.status === 'PLACED' && (
                   <button type="button" disabled={busy} onClick={() => act('pay')} className="rounded bg-emerald-600 px-4 py-3 font-semibold text-white">
                     Cash taken · {formatPrice(found.totalCents, currency)}
                   </button>

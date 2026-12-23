@@ -6,11 +6,15 @@ import { createAdminToken } from '../src/lib/adminSession'
 import middleware from '../src/middleware'
 import { POST as createStaffOrder } from '../src/app/api/staff/orders/route'
 import { GET as myToday } from '../src/app/api/staff/me/today/route'
+import { GET as myOrders } from '../src/app/api/staff/me/orders/route'
+import { POST as cancelOwnOrder } from '../src/app/api/staff/orders/[id]/cancel/route'
 import { GET as tillLookup } from '../src/app/api/till/lookup/route'
 import { GET as printQueue } from '../src/app/api/till/print-queue/route'
 import { POST as markPrinted } from '../src/app/api/till/orders/[id]/printed/route'
 import { POST as handOver } from '../src/app/api/till/orders/[id]/hand-over/route'
+import { POST as undoHandOver } from '../src/app/api/till/orders/[id]/hand-over/undo/route'
 import { POST as pay } from '../src/app/api/till/orders/[id]/pay/route'
+import { POST as payWaiter } from '../src/app/api/till/waiters/[waiterId]/pay/route'
 import { POST as voidOrder } from '../src/app/api/till/orders/[id]/void/route'
 import { GET as tillOrders } from '../src/app/api/till/orders/route'
 import { POST as customerOrder } from '../src/app/api/b/[slug]/orders/route'
@@ -55,6 +59,7 @@ function jsonRequest(url: string, cookie: string | undefined, body?: unknown, co
 }
 
 const idParams = (id: string) => ({ params: Promise.resolve({ id }) })
+const waiterParams = (waiterId: string) => ({ params: Promise.resolve({ waiterId }) })
 
 async function firstItem(slug: string) {
   const account = await prisma.account.findUniqueOrThrow({ where: { slug } })
@@ -74,17 +79,35 @@ async function waiterOrder(slug = 'choco', username = 'sara', staffDiscount = fa
 }
 
 describe('waiter orders', () => {
-  it('creates a PAID order stamped with the waiter, with server totals and a QR token', async () => {
+  it('creates an unpaid (PLACED) order stamped with the waiter, with server totals and a QR token', async () => {
     const { response, body, item } = await waiterOrder()
     expect(response.status).toBe(201)
-    expect(body.status).toBe('PAID')
+    expect(body.status).toBe('PLACED')
     expect(body.totalCents).toBe(item.priceCents * 2)
     expect(body.token).toMatch(/^[A-Za-z0-9_-]{22}$/)
     expect(body.takenBy).toEqual({ name: 'Sara', role: 'WAITER' })
     const order = await prisma.order.findUniqueOrThrow({ where: { id: body.id } })
     const sara = await prisma.user.findFirstOrThrow({ where: { username: 'sara' } })
     expect(order.createdById).toBe(sara.id)
-    expect(order.paidById).toBe(sara.id)
+    expect(order.paidById).toBeNull()
+    expect(order.paidAt).toBeNull()
+  })
+
+  it('creates a PAID order immediately for a cashier or owner ringing up the counter', async () => {
+    const item = await firstItem('choco')
+    const response = await createStaffOrder(
+      jsonRequest('/api/staff/orders', await cookieFor('choco', 'omar'), {
+        slug: 'choco', idempotencyKey: crypto.randomUUID(), lines: [{ menuItemId: item.id, qty: 1 }],
+      })
+    )
+    const body = await response.json()
+    if (body.id) createdOrderIds.push(body.id)
+    expect(response.status).toBe(201)
+    expect(body.status).toBe('PAID')
+    const order = await prisma.order.findUniqueOrThrow({ where: { id: body.id } })
+    const omar = await prisma.user.findFirstOrThrow({ where: { username: 'omar' } })
+    expect(order.createdById).toBe(omar.id)
+    expect(order.paidById).toBe(omar.id)
     expect(order.paidAt).not.toBeNull()
   })
 
@@ -114,12 +137,28 @@ describe('waiter orders', () => {
     expect(response.status).toBe(409)
   })
 
-  it("shows the waiter their own figures for today", async () => {
+  it("shows the waiter their own figures for today once the cashier takes the cash (sales count when paid, not when taken)", async () => {
     const before = await (await myToday(jsonRequest('/api/staff/me/today?slug=choco', await cookieFor('choco', 'sara')))).json()
     const { body } = await waiterOrder()
+    const stillBefore = await (await myToday(jsonRequest('/api/staff/me/today?slug=choco', await cookieFor('choco', 'sara')))).json()
+    expect(stillBefore.ordersTaken).toBe(before.ordersTaken)
+    await pay(jsonRequest(`/api/till/orders/${body.id}/pay`, await cookieFor('choco', 'omar'), { slug: 'choco', version: body.version }), idParams(body.id))
     const after = await (await myToday(jsonRequest('/api/staff/me/today?slug=choco', await cookieFor('choco', 'sara')))).json()
     expect(after.ordersTaken).toBe(before.ordersTaken + 1)
     expect(after.salesCents).toBe(before.salesCents + body.totalCents)
+  })
+
+  it('shows the waiter their own owed figure for today, separately from sales', async () => {
+    const before = await (await myToday(jsonRequest('/api/staff/me/today?slug=choco', await cookieFor('choco', 'sara')))).json()
+    const { body } = await waiterOrder()
+    const afterSend = await (await myToday(jsonRequest('/api/staff/me/today?slug=choco', await cookieFor('choco', 'sara')))).json()
+    expect(afterSend.owedOrders).toBe(before.owedOrders + 1)
+    expect(afterSend.owedCents).toBe(before.owedCents + body.totalCents)
+    expect(afterSend.salesCents).toBe(before.salesCents)
+
+    await pay(jsonRequest(`/api/till/orders/${body.id}/pay`, await cookieFor('choco', 'omar'), { slug: 'choco', version: body.version }), idParams(body.id))
+    const afterPaid = await (await myToday(jsonRequest('/api/staff/me/today?slug=choco', await cookieFor('choco', 'sara')))).json()
+    expect(afterPaid.owedOrders).toBe(before.owedOrders)
   })
 })
 
@@ -238,6 +277,71 @@ describe('the till', () => {
     expect(response.status).toBe(404)
   })
 
+  it('undoes a hand-over within 60 seconds, version-checked', async () => {
+    const { body } = await waiterOrder()
+    const omar = await cookieFor('choco', 'omar')
+    const handed = await (await handOver(jsonRequest(`/api/till/orders/${body.id}/hand-over`, omar, { slug: 'choco' }), idParams(body.id))).json()
+    expect(handed.collectedAt).not.toBeNull()
+
+    const response = await undoHandOver(
+      jsonRequest(`/api/till/orders/${body.id}/hand-over/undo`, omar, { slug: 'choco', version: handed.version }),
+      idParams(body.id)
+    )
+    expect(response.status).toBe(200)
+    const undone = await response.json()
+    expect(undone.collectedAt).toBeNull()
+    expect(undone.collectedBy).toBeNull()
+  })
+
+  it('refuses to undo a hand-over once 60 seconds have passed', async () => {
+    const { body } = await waiterOrder()
+    const omar = await cookieFor('choco', 'omar')
+    const handed = await (await handOver(jsonRequest(`/api/till/orders/${body.id}/hand-over`, omar, { slug: 'choco' }), idParams(body.id))).json()
+    await prisma.order.update({ where: { id: body.id }, data: { collectedAt: new Date(Date.now() - 61_000) } })
+
+    const response = await undoHandOver(
+      jsonRequest(`/api/till/orders/${body.id}/hand-over/undo`, omar, { slug: 'choco', version: handed.version }),
+      idParams(body.id)
+    )
+    expect(response.status).toBe(409)
+    const stored = await prisma.order.findUniqueOrThrow({ where: { id: body.id } })
+    expect(stored.collectedAt).not.toBeNull()
+  })
+
+  it('refuses to undo a stale version, returning the fresh order', async () => {
+    const { body } = await waiterOrder()
+    const omar = await cookieFor('choco', 'omar')
+    const handed = await (await handOver(jsonRequest(`/api/till/orders/${body.id}/hand-over`, omar, { slug: 'choco' }), idParams(body.id))).json()
+
+    const response = await undoHandOver(
+      jsonRequest(`/api/till/orders/${body.id}/hand-over/undo`, omar, { slug: 'choco', version: handed.version - 1 }),
+      idParams(body.id)
+    )
+    expect(response.status).toBe(409)
+    const conflictBody = await response.json()
+    expect(conflictBody.order.version).toBe(handed.version)
+  })
+
+  it('refuses to undo an order that was never handed over', async () => {
+    const { body } = await waiterOrder()
+    const response = await undoHandOver(
+      jsonRequest(`/api/till/orders/${body.id}/hand-over/undo`, await cookieFor('choco', 'omar'), { slug: 'choco', version: body.version }),
+      idParams(body.id)
+    )
+    expect(response.status).toBe(409)
+  })
+
+  it("returns 404 undoing another business's hand-over", async () => {
+    const { body } = await waiterOrder('morabba3-9', 'mona')
+    const ahmed = await cookieFor('morabba3-9', 'ahmed')
+    const handed = await (await handOver(jsonRequest(`/api/till/orders/${body.id}/hand-over`, ahmed, { slug: 'morabba3-9' }), idParams(body.id))).json()
+    const response = await undoHandOver(
+      jsonRequest(`/api/till/orders/${body.id}/hand-over/undo`, await cookieFor('choco', 'omar'), { slug: 'choco', version: handed.version }),
+      idParams(body.id)
+    )
+    expect(response.status).toBe(404)
+  })
+
   it("takes cash for a customer's own order once, at the current version", async () => {
     const item = await firstItem('choco')
     const placed = await customerOrder(
@@ -276,6 +380,37 @@ describe('voiding an order', () => {
     expect(stored.version).toBe(body.version + 1)
   })
 
+  it('queues a CANCELLED reprint when an already-printed order is voided', async () => {
+    const { body } = await waiterOrder()
+    const omar = await cookieFor('choco', 'omar')
+    await markPrinted(jsonRequest(`/api/till/orders/${body.id}/printed`, omar, { slug: 'choco' }), idParams(body.id))
+
+    const response = await voidOrder(
+      jsonRequest(`/api/till/orders/${body.id}/void`, omar, { slug: 'choco', version: body.version, reason: 'Customer left' }),
+      idParams(body.id)
+    )
+    expect(response.status).toBe(200)
+
+    const queue = await (await printQueue(jsonRequest('/api/till/print-queue?slug=choco', omar))).json()
+    expect((queue.orders as { id: string }[]).map((o) => o.id)).toContain(body.id)
+
+    const reprint = await markPrinted(jsonRequest(`/api/till/orders/${body.id}/printed`, omar, { slug: 'choco' }), idParams(body.id))
+    expect((await reprint.json()).print).toBe(true)
+    const again = await markPrinted(jsonRequest(`/api/till/orders/${body.id}/printed`, omar, { slug: 'choco' }), idParams(body.id))
+    expect((await again.json()).print).toBe(false)
+  })
+
+  it('does not queue a reprint when an order voided before it was ever printed', async () => {
+    const { body } = await waiterOrder()
+    const omar = await cookieFor('choco', 'omar')
+    await voidOrder(
+      jsonRequest(`/api/till/orders/${body.id}/void`, omar, { slug: 'choco', version: body.version, reason: 'Never printed' }),
+      idParams(body.id)
+    )
+    const queue = await (await printQueue(jsonRequest('/api/till/print-queue?slug=choco', omar))).json()
+    expect((queue.orders as { id: string }[]).map((o) => o.id)).not.toContain(body.id)
+  })
+
   it('refuses to void without a reason', async () => {
     const { body } = await waiterOrder()
     const response = await voidOrder(
@@ -304,7 +439,8 @@ describe('voiding an order', () => {
       idParams(body.id)
     )
     expect(cashierAttempt.status).toBe(409)
-    expect((await prisma.order.findUniqueOrThrow({ where: { id: body.id } })).status).toBe('PAID')
+    // Still unpaid: a waiter's order can be handed over before it is paid.
+    expect((await prisma.order.findUniqueOrThrow({ where: { id: body.id } })).status).toBe('PLACED')
 
     const ownerAttempt = await voidOrder(
       jsonRequest(`/api/till/orders/${body.id}/void`, await cookieFor('choco', 'owner'), { slug: 'choco', version: handed.version, reason: 'Owner override' }),
@@ -401,13 +537,16 @@ describe('the till order list', () => {
 })
 
 describe('per-staff numbers', () => {
-  it('counts sales, discounted orders and hand-overs per person for the Cairo day', async () => {
+  it('counts sales, discounted orders and hand-overs per person for the Cairo day, once paid', async () => {
     const choco = await prisma.account.findUniqueOrThrow({ where: { slug: 'choco' } })
     const day = cairoDayRange()
     const before = await businessStats(choco.id, { kind: 'day', ...day })
     const plain = await waiterOrder()
     const discounted = await waiterOrder('choco', 'sara', true)
-    await handOver(jsonRequest(`/api/till/orders/${plain.body.id}/hand-over`, await cookieFor('choco', 'omar'), { slug: 'choco' }), idParams(plain.body.id))
+    const omar = await cookieFor('choco', 'omar')
+    const handedOver = await (await handOver(jsonRequest(`/api/till/orders/${plain.body.id}/hand-over`, omar, { slug: 'choco' }), idParams(plain.body.id))).json()
+    await pay(jsonRequest(`/api/till/orders/${plain.body.id}/pay`, omar, { slug: 'choco', version: handedOver.version }), idParams(plain.body.id))
+    await pay(jsonRequest(`/api/till/orders/${discounted.body.id}/pay`, omar, { slug: 'choco', version: discounted.body.version }), idParams(discounted.body.id))
     const after = await businessStats(choco.id, { kind: 'day', ...day })
 
     const saraBefore = before.staff.find((row) => row.username === 'sara')!
@@ -419,6 +558,165 @@ describe('per-staff numbers', () => {
     const omarAfter = after.staff.find((row) => row.username === 'omar')!
     expect(omarAfter.handedOver - omarBefore.handedOver).toBe(1)
     expect(after.staff.some((row) => row.username === 'mona')).toBe(false)
+  })
+
+  it('shows what a waiter currently owes, separately from sales, until the cashier takes the cash', async () => {
+    const choco = await prisma.account.findUniqueOrThrow({ where: { slug: 'choco' } })
+    const before = await businessStats(choco.id, { kind: 'event', eventId: (await prisma.event.findFirstOrThrow({ where: { accountId: choco.id, isCurrent: true } })).id })
+    const unpaid = await waiterOrder()
+    const afterTaken = await businessStats(choco.id, { kind: 'event', eventId: (await prisma.event.findFirstOrThrow({ where: { accountId: choco.id, isCurrent: true } })).id })
+
+    const saraBefore = before.staff.find((row) => row.username === 'sara')!
+    const saraAfterTaken = afterTaken.staff.find((row) => row.username === 'sara')!
+    expect(saraAfterTaken.owedOrders - saraBefore.owedOrders).toBe(1)
+    expect(saraAfterTaken.owedCents - saraBefore.owedCents).toBe(unpaid.body.totalCents)
+    // Not counted as sales yet - it is owed, not taken.
+    expect(saraAfterTaken.salesCents).toBe(saraBefore.salesCents)
+
+    await pay(
+      jsonRequest(`/api/till/orders/${unpaid.body.id}/pay`, await cookieFor('choco', 'omar'), { slug: 'choco', version: unpaid.body.version }),
+      idParams(unpaid.body.id)
+    )
+    const afterPaid = await businessStats(choco.id, { kind: 'event', eventId: (await prisma.event.findFirstOrThrow({ where: { accountId: choco.id, isCurrent: true } })).id })
+    const saraAfterPaid = afterPaid.staff.find((row) => row.username === 'sara')!
+    expect(saraAfterPaid.owedOrders).toBe(saraBefore.owedOrders)
+    expect(saraAfterPaid.salesCents - saraBefore.salesCents).toBe(unpaid.body.totalCents)
+  })
+})
+
+describe("paying a waiter's orders together", () => {
+  async function saraId() {
+    return (await prisma.user.findFirstOrThrow({ where: { username: 'sara' } })).id
+  }
+
+  it('pays every one of a waiter’s unpaid orders in one call when no orderIds are given', async () => {
+    const a = await waiterOrder()
+    const b = await waiterOrder()
+    const response = await payWaiter(
+      jsonRequest(`/api/till/waiters/${await saraId()}/pay`, await cookieFor('choco', 'omar'), { slug: 'choco' }),
+      waiterParams(await saraId())
+    )
+    expect(response.status).toBe(200)
+    const body = await response.json()
+    const paidIds = body.paid.map((o: { id: string }) => o.id)
+    expect(paidIds).toEqual(expect.arrayContaining([a.body.id, b.body.id]))
+    expect(body.totalCents).toBeGreaterThanOrEqual(a.body.totalCents + b.body.totalCents)
+    expect((await prisma.order.findUniqueOrThrow({ where: { id: a.body.id } })).status).toBe('PAID')
+    expect((await prisma.order.findUniqueOrThrow({ where: { id: b.body.id } })).status).toBe('PAID')
+  })
+
+  it('pays only the selected orders when orderIds are given, leaving the rest owed', async () => {
+    const a = await waiterOrder()
+    const b = await waiterOrder()
+    const response = await payWaiter(
+      jsonRequest(`/api/till/waiters/${await saraId()}/pay`, await cookieFor('choco', 'omar'), { slug: 'choco', orderIds: [a.body.id] }),
+      waiterParams(await saraId())
+    )
+    const body = await response.json()
+    expect(body.paid.map((o: { id: string }) => o.id)).toEqual([a.body.id])
+    expect(body.totalCents).toBe(a.body.totalCents)
+    expect((await prisma.order.findUniqueOrThrow({ where: { id: a.body.id } })).status).toBe('PAID')
+    expect((await prisma.order.findUniqueOrThrow({ where: { id: b.body.id } })).status).toBe('PLACED')
+  })
+
+  it('is safe to retry: paying the same waiter again never pays an order twice', async () => {
+    const a = await waiterOrder()
+    const omar = await cookieFor('choco', 'omar')
+    const first = await payWaiter(jsonRequest(`/api/till/waiters/${await saraId()}/pay`, omar, { slug: 'choco', orderIds: [a.body.id] }), waiterParams(await saraId()))
+    const firstBody = await first.json()
+    expect(firstBody.paid.map((o: { id: string }) => o.id)).toEqual([a.body.id])
+
+    const second = await payWaiter(jsonRequest(`/api/till/waiters/${await saraId()}/pay`, omar, { slug: 'choco', orderIds: [a.body.id] }), waiterParams(await saraId()))
+    expect(second.status).toBe(200)
+    const secondBody = await second.json()
+    expect(secondBody.paid).toEqual([])
+    expect(secondBody.totalCents).toBe(0)
+  })
+
+  it("never pays another waiter's orders, or another business's", async () => {
+    const choco = await waiterOrder('choco', 'sara')
+    const morabba = await waiterOrder('morabba3-9', 'mona')
+    const response = await payWaiter(
+      jsonRequest(`/api/till/waiters/${await saraId()}/pay`, await cookieFor('choco', 'omar'), { slug: 'choco' }),
+      waiterParams(await saraId())
+    )
+    const body = await response.json()
+    const paidIds = body.paid.map((o: { id: string }) => o.id)
+    expect(paidIds).toContain(choco.body.id)
+    expect(paidIds).not.toContain(morabba.body.id)
+    expect((await prisma.order.findUniqueOrThrow({ where: { id: morabba.body.id } })).status).toBe('PLACED')
+  })
+
+  it("returns 404 for a waiter id that is not this business's own waiter", async () => {
+    const mona = await prisma.user.findFirstOrThrow({ where: { username: 'mona' } })
+    const response = await payWaiter(
+      jsonRequest(`/api/till/waiters/${mona.id}/pay`, await cookieFor('choco', 'omar'), { slug: 'choco' }),
+      waiterParams(mona.id)
+    )
+    expect(response.status).toBe(404)
+  })
+})
+
+describe('my orders (a waiter’s own list)', () => {
+  it("lists only this waiter's own orders for today, newest first", async () => {
+    const mine = await waiterOrder()
+    const omarsItem = await firstItem('choco')
+    const omarsOrder = await createStaffOrder(
+      jsonRequest('/api/staff/orders', await cookieFor('choco', 'omar'), {
+        slug: 'choco', idempotencyKey: crypto.randomUUID(), lines: [{ menuItemId: omarsItem.id, qty: 1 }],
+      })
+    )
+    const omarsBody = await omarsOrder.json()
+    if (omarsBody.id) createdOrderIds.push(omarsBody.id)
+
+    const response = await myOrders(jsonRequest('/api/staff/me/orders?slug=choco', await cookieFor('choco', 'sara')))
+    expect(response.status).toBe(200)
+    const body = await response.json()
+    const ids = body.orders.map((o: { id: string }) => o.id)
+    expect(ids[0]).toBe(mine.body.id)
+    expect(ids).not.toContain(omarsBody.id)
+  })
+
+  it('a waiter can cancel their own unpaid order before it is picked up', async () => {
+    const mine = await waiterOrder()
+    const response = await cancelOwnOrder(
+      jsonRequest(`/api/staff/orders/${mine.body.id}/cancel`, await cookieFor('choco', 'sara'), { slug: 'choco', version: mine.body.version }),
+      idParams(mine.body.id)
+    )
+    expect(response.status).toBe(200)
+    const body = await response.json()
+    expect(body.status).toBe('CANCELLED')
+    expect(body.cancelledBy).toBe('Sara')
+  })
+
+  it('refuses to cancel an order already picked up', async () => {
+    const mine = await waiterOrder()
+    const omar = await cookieFor('choco', 'omar')
+    const handed = await (await handOver(jsonRequest(`/api/till/orders/${mine.body.id}/hand-over`, omar, { slug: 'choco' }), idParams(mine.body.id))).json()
+    const response = await cancelOwnOrder(
+      jsonRequest(`/api/staff/orders/${mine.body.id}/cancel`, await cookieFor('choco', 'sara'), { slug: 'choco', version: handed.version }),
+      idParams(mine.body.id)
+    )
+    expect(response.status).toBe(409)
+  })
+
+  it("refuses to cancel another waiter's order", async () => {
+    const theirs = await waiterOrder('morabba3-9', 'mona')
+    const response = await cancelOwnOrder(
+      jsonRequest(`/api/staff/orders/${theirs.body.id}/cancel`, await cookieFor('choco', 'sara'), { slug: 'choco', version: theirs.body.version }),
+      idParams(theirs.body.id)
+    )
+    expect(response.status).toBe(404)
+  })
+
+  it('refuses to cancel an order already paid this way (the cashier must void it instead)', async () => {
+    const mine = await waiterOrder()
+    await pay(jsonRequest(`/api/till/orders/${mine.body.id}/pay`, await cookieFor('choco', 'omar'), { slug: 'choco', version: mine.body.version }), idParams(mine.body.id))
+    const response = await cancelOwnOrder(
+      jsonRequest(`/api/staff/orders/${mine.body.id}/cancel`, await cookieFor('choco', 'sara'), { slug: 'choco', version: mine.body.version + 1 }),
+      idParams(mine.body.id)
+    )
+    expect(response.status).toBe(409)
   })
 })
 

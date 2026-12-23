@@ -5,9 +5,16 @@ export function PrintTicket({ order, businessName, currency }: { order: StaffOrd
   return (
     <div style={{ fontFamily: 'monospace', color: '#000', background: '#fff', fontSize: '12px', lineHeight: 1.35 }}>
       <div style={{ textAlign: 'center', fontWeight: 700 }}>{businessName}</div>
+      {order.status === 'CANCELLED' && (
+        <div style={{ textAlign: 'center', fontWeight: 700, fontSize: '20px' }}>CANCELLED</div>
+      )}
       <div style={{ textAlign: 'center', fontSize: '28px', fontWeight: 700, margin: '4px 0' }}>{order.code}</div>
       <div>{takenByLabel(order)}</div>
-      <div>Paid {formatCairoTime(order.paidAt ?? order.placedAt)}</div>
+      <div>
+        {order.status === 'CANCELLED'
+          ? `Cancelled ${formatCairoTime(order.cancelledAt)}${order.cancelReason ? ` — ${order.cancelReason}` : ''}`
+          : `Paid ${formatCairoTime(order.paidAt ?? order.placedAt)}`}
+      </div>
       <hr style={{ border: 0, borderTop: '1px dashed #000', margin: '6px 0' }} />
       {order.lines.map((line, i) => (
         <div key={i} style={{ display: 'flex', justifyContent: 'space-between', fontSize: '14px', fontWeight: 700 }}>

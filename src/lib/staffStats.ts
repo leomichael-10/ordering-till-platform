@@ -18,6 +18,12 @@ export type StaffStat = {
   discountedSalesCents: number
   /** Orders this person handed over after scanning the QR (cashiers). */
   handedOver: number
+  /**
+   * This person's currently-unpaid table orders (a waiter), right now — not scoped to the day
+   * or event, since it is cash still owed, not a historical figure. Never "money taken".
+   */
+  owedOrders: number
+  owedCents: number
 }
 
 export type BusinessStats = {
@@ -44,7 +50,7 @@ function paidWhere(accountId: string, period: StatsPeriod): Prisma.OrderWhereInp
 export async function businessStats(accountId: string, period: StatsPeriod): Promise<BusinessStats> {
   const where = paidWhere(accountId, period)
 
-  const [all, byStaff, byStaffDiscounted, selfService, handOvers, waiting, users] = await Promise.all([
+  const [all, byStaff, byStaffDiscounted, selfService, handOvers, waiting, owedByStaff, users] = await Promise.all([
     prisma.order.aggregate({ where, _count: { _all: true }, _sum: { totalCents: true } }),
     prisma.order.groupBy({ by: ['createdById'], where: { ...where, createdById: { not: null } }, _count: { _all: true }, _sum: { totalCents: true } }),
     prisma.order.groupBy({ by: ['createdById'], where: { ...where, createdById: { not: null }, staffDiscount: true }, _count: { _all: true }, _sum: { totalCents: true } }),
@@ -57,6 +63,12 @@ export async function businessStats(accountId: string, period: StatsPeriod): Pro
       _count: { _all: true },
     }),
     prisma.order.count({ where: { ...where, collectedAt: null } }),
+    prisma.order.groupBy({
+      by: ['createdById'],
+      where: { accountId, status: 'PLACED', createdById: { not: null } },
+      _count: { _all: true },
+      _sum: { totalCents: true },
+    }),
     prisma.user.findMany({
       where: { accountId },
       select: { id: true, displayName: true, username: true, role: true, active: true },
@@ -67,6 +79,7 @@ export async function businessStats(accountId: string, period: StatsPeriod): Pro
   const taken = new Map(byStaff.map((row) => [row.createdById, row]))
   const discounted = new Map(byStaffDiscounted.map((row) => [row.createdById, row]))
   const handed = new Map(handOvers.map((row) => [row.collectedById, row._count._all]))
+  const owed = new Map(owedByStaff.map((row) => [row.createdById, row]))
 
   const staff: StaffStat[] = users
     .map((user) => ({
@@ -80,9 +93,11 @@ export async function businessStats(accountId: string, period: StatsPeriod): Pro
       discountedOrders: discounted.get(user.id)?._count._all ?? 0,
       discountedSalesCents: discounted.get(user.id)?._sum.totalCents ?? 0,
       handedOver: handed.get(user.id) ?? 0,
+      owedOrders: owed.get(user.id)?._count._all ?? 0,
+      owedCents: owed.get(user.id)?._sum.totalCents ?? 0,
     }))
     // Hide deactivated people and setup-only owners unless they did something in this period.
-    .filter((row) => (row.active && row.role !== 'OWNER') || row.ordersTaken > 0 || row.handedOver > 0)
+    .filter((row) => (row.active && row.role !== 'OWNER') || row.ordersTaken > 0 || row.handedOver > 0 || row.owedOrders > 0)
     .sort((a, b) => b.salesCents - a.salesCents || a.displayName.localeCompare(b.displayName))
 
   return {
@@ -97,10 +112,23 @@ export async function businessStats(accountId: string, period: StatsPeriod): Pro
 
 /** One person's own numbers for today, for the progress line on the waiter screen. */
 export async function myDayStats(accountId: string, userId: string, range: { start: Date; end: Date }) {
-  const result = await prisma.order.aggregate({
-    where: { accountId, createdById: userId, status: 'PAID', paidAt: { gte: range.start, lt: range.end } },
-    _count: { _all: true },
-    _sum: { totalCents: true },
-  })
-  return { ordersTaken: result._count._all, salesCents: result._sum.totalCents ?? 0 }
+  const [result, owed] = await Promise.all([
+    prisma.order.aggregate({
+      where: { accountId, createdById: userId, status: 'PAID', paidAt: { gte: range.start, lt: range.end } },
+      _count: { _all: true },
+      _sum: { totalCents: true },
+    }),
+    // Account-wide "right now", like StaffStat.owedOrders/owedCents above — not scoped to the day.
+    prisma.order.aggregate({
+      where: { accountId, createdById: userId, status: 'PLACED' },
+      _count: { _all: true },
+      _sum: { totalCents: true },
+    }),
+  ])
+  return {
+    ordersTaken: result._count._all,
+    salesCents: result._sum.totalCents ?? 0,
+    owedOrders: owed._count._all,
+    owedCents: owed._sum.totalCents ?? 0,
+  }
 }

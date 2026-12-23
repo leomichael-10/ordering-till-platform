@@ -6,8 +6,9 @@ import { formatPrice, type StaffOrder } from './format'
 type MenuItem = { id: string; name: string; category: string | null; priceCents: number; available: boolean }
 
 /**
- * Menu + cart for staff who take the cash themselves (waiters at tables, the cashier at the
- * counter). "Cash taken" creates the order already PAID, stamped with the signed-in person.
+ * Menu + cart for staff taking an order (a waiter at a table, the cashier/owner at the
+ * counter). A counter order is paid on the spot and created PAID; a waiter's table order is
+ * sent unpaid (PLACED) and settled with the cashier later.
  */
 type CartLine = { qty: number; isGift: boolean }
 
@@ -17,6 +18,7 @@ export function OrderPad({
   onPlaced,
   compact = false,
   canGift = false,
+  immediatePay = true,
 }: {
   slug: string
   currency: string
@@ -24,6 +26,8 @@ export function OrderPad({
   compact?: boolean
   /** Only a cashier or owner may gift a line; a waiter never sees the control. */
   canGift?: boolean
+  /** Counter orders (cashier/owner) are paid on the spot; a waiter's table order is sent unpaid. */
+  immediatePay?: boolean
 }) {
   const [items, setItems] = useState<MenuItem[]>([])
   const [loadError, setLoadError] = useState<string | null>(null)
@@ -182,7 +186,7 @@ export function OrderPad({
           ? 'Saving…'
           : lines.length === 0
             ? 'Tap drinks to add them'
-            : `Cash taken · ${formatPrice(subtotal, currency)}${staffDiscount ? ' before discount' : ''}`}
+            : `${immediatePay ? 'Cash taken' : 'Send order'} · ${formatPrice(subtotal, currency)}${staffDiscount ? ' before discount' : ''}`}
       </button>
     </div>
   )
