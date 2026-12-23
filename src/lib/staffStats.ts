@@ -68,9 +68,10 @@ export async function businessStats(accountId: string, period: StatsPeriod): Pro
     prisma.order.aggregate({ where: { ...where, createdById: null }, _count: { _all: true }, _sum: { totalCents: true } }),
     prisma.order.groupBy({
       by: ['collectedById'],
+      // D4: a voided order is not a hand-over, even if it was handed over before the void.
       where: period.kind === 'day'
-        ? { accountId, collectedById: { not: null }, collectedAt: { gte: period.start, lt: period.end } }
-        : { accountId, collectedById: { not: null }, eventId: period.eventId },
+        ? { accountId, status: { not: 'CANCELLED' }, collectedById: { not: null }, collectedAt: { gte: period.start, lt: period.end } }
+        : { accountId, status: { not: 'CANCELLED' }, collectedById: { not: null }, eventId: period.eventId },
       _count: { _all: true },
     }),
     prisma.order.count({ where: { ...where, collectedAt: null } }),

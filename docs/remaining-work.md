@@ -90,7 +90,8 @@ Sign-out, `mustChangePassword` in the API, `/api/session/refresh`, rate limits, 
 - [x] **D2. Close the day.** Cashier or owner sees: cash expected from each cashier, what each waiter still owes, orders not paid, not handed over or flagged. He enters the cash counted and sees the difference. Closing saves a fixed record with who and when. It warns about unpaid waiter orders. Orders that arrive later stay on the day they were taken and are listed as "Arrived after closing". They never change the saved record silently.
   Proof: tests/api-day-close.test.ts (9 tests: figures, 403/404, fixed record, owner, unpaid-waiter warning, arrived after closing); `DayClose` + `Order.receivedAt` (migration 20261223160000); screen /[slug]/till/close.
 - [ ] **D3. Report.** Choose any day. Money taken, owed by waiters, paid orders, drinks out, gifts and value, staff discount, voids with who and why, a table per drink and per staff member. A check line for paid orders: `money taken + gifts + staff discount = value at list price`, with OK or mismatch. CSV that opens in Excel with Arabic names and is safe from formula injection. Old days are never deleted.
-- [ ] **D4. Hand-over counts.** Cancelled orders are excluded from the `handOvers` query in `businessStats()`. Test it.
+- [x] **D4. Hand-over counts.** Cancelled orders are excluded from the `handOvers` query in `businessStats()`. Test it.
+  Proof: tests/stats-handovers.test.ts (`excludes cancelled orders, by day and by event`); src/lib/staffStats.ts handOvers query.
 
 ## Part E: Customer, signup and deployment
 
