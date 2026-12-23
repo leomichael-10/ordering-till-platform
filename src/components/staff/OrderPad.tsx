@@ -186,7 +186,10 @@ export function OrderPad({
     }
 
     // Saved on the device before anything is sent, so a dropped connection never loses it.
-    await saveQueuedOrder({
+    // Its result is checked below: if this did NOT actually persist (no IndexedDB, or the
+    // write itself failed), the order is never claimed as "saved, will send automatically"
+    // unless the live request right below succeeds on its own (B8 review point 7).
+    const savedLocally = await saveQueuedOrder({
       idempotencyKey, slug, lines: linesWithNames, staffDiscount, queuedAt: takenAt,
       eventId: eventId ?? undefined, offlineTotalCents: subtotal,
       ...(requestedCode ? { requestedCode, printedLocally: true } : {}),
@@ -224,10 +227,17 @@ export function OrderPad({
         if (response.status === 409) loadMenu()
       }
     } catch {
-      // The request never reached the server: leave it queued. Part B3's sync engine sends
-      // it automatically once the connection returns — it is not lost. If this was a counter
-      // order, it already printed above regardless (B8), and sync will silently claim the
-      // print job once it does sync, so it is never printed a second time.
+      if (!savedLocally) {
+        // Neither the live request nor the local save worked: this order is NOT safe anywhere.
+        // Never claim otherwise — show a hard error and leave the cart exactly as it was, so
+        // staff know to retry rather than walk away believing it will send itself (point 7).
+        setError('Could not save this order on this device. Check the connection and try again — nothing was sent.')
+        return
+      }
+      // The request never reached the server, but it IS safely on this device: Part B3's sync
+      // engine sends it automatically once the connection returns — it is not lost. If this
+      // was a counter order, it already printed above regardless (B8), and sync will silently
+      // claim the print job once it does sync, so it is never printed a second time.
       setError(
         requestedCode
           ? 'No connection. Printed on this laptop; it will send automatically.'

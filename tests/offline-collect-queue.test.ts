@@ -1,6 +1,12 @@
 import 'fake-indexeddb/auto'
-import { beforeEach, describe, expect, it } from 'vitest'
-import { listQueuedCollects, removeQueuedCollect, saveQueuedCollect, type QueuedCollect } from '../src/lib/offline/collectQueue'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import {
+  listQueuedCollects,
+  markQueuedCollectFailed,
+  removeQueuedCollect,
+  saveQueuedCollect,
+  type QueuedCollect,
+} from '../src/lib/offline/collectQueue'
 
 function collect(overrides: Partial<QueuedCollect> = {}): QueuedCollect {
   return {
@@ -53,5 +59,41 @@ describe('offline pending-collect queue (IndexedDB-backed)', () => {
     const listed = await listQueuedCollects()
     expect(listed).toHaveLength(1)
     expect(listed[0].version).toBe(2)
+  })
+
+  it('keeps who tapped it, for the server to check against whoever is signed in when it finally sends', async () => {
+    const c = collect({ tappedByUserId: 'user-ali' })
+    await saveQueuedCollect(c)
+    const listed = await listQueuedCollects()
+    expect(listed[0].tappedByUserId).toBe('user-ali')
+  })
+
+  it('marks a queued collect action failed with a visible reason, without removing it', async () => {
+    const c = collect()
+    await saveQueuedCollect(c)
+    await markQueuedCollectFailed(c.orderId, 'This order changed')
+    const listed = await listQueuedCollects()
+    expect(listed).toHaveLength(1)
+    expect(listed[0].lastError).toBe('This order changed')
+  })
+
+  it('marking a nonexistent queued collect action failed does nothing', async () => {
+    await markQueuedCollectFailed('does-not-exist', 'whatever')
+    expect(await listQueuedCollects()).toHaveLength(0)
+  })
+})
+
+describe('saveQueuedCollect reports whether it is actually saved (B8 review point 7)', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals()
+  })
+
+  it('resolves true once the action is actually written', async () => {
+    await expect(saveQueuedCollect(collect())).resolves.toBe(true)
+  })
+
+  it('resolves false, without throwing, when this browser has no IndexedDB at all', async () => {
+    vi.stubGlobal('indexedDB', undefined)
+    await expect(saveQueuedCollect(collect())).resolves.toBe(false)
   })
 })

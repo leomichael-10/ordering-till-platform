@@ -47,6 +47,7 @@ export function WaiterClient({
   const [ordersError, setOrdersError] = useState<string | null>(null)
   const [cancellingId, setCancellingId] = useState<string | null>(null)
   const [cancelError, setCancelError] = useState<string | null>(null)
+  const [pickedUpError, setPickedUpError] = useState<string | null>(null)
   const offlineSync = useOfflineSync()
   const { pendingCollects, refresh } = offlineSync
   // The device's queue isn't scoped to a business — only show this business's own unsent orders.
@@ -125,7 +126,15 @@ export function WaiterClient({
   // The order already synced: queue the pickup like any other staff action — saved offline
   // first, sent (or retried) by the same sync loop (B6).
   async function markOrderPickedUp(order: StaffOrder) {
-    await saveQueuedCollect({ orderId: order.id, slug, version: order.version, queuedAt: new Date().toISOString() })
+    const savedLocally = await saveQueuedCollect({
+      orderId: order.id, slug, version: order.version, queuedAt: new Date().toISOString(), tappedByUserId: userId,
+    })
+    if (!savedLocally) {
+      // Never claim this pickup is saved when it is not (B8 review point 7): no IndexedDB, or
+      // the write itself failed.
+      setPickedUpError('Could not save this on this device. Check the connection and try again.')
+      return
+    }
     refresh()
   }
 
@@ -148,7 +157,13 @@ export function WaiterClient({
         </div>
       </header>
 
-      <FailedOrdersPanel orders={pending.filter((order) => order.lastError)} currency={currency} onRetry={refresh} />
+      <FailedOrdersPanel
+        orders={pending.filter((order) => order.lastError)}
+        collects={pendingCollects.filter((c) => c.lastError)}
+        tillActions={offlineSync.pendingTillActions.filter((a) => a.lastError)}
+        currency={currency}
+        onRetry={refresh}
+      />
 
       <div className="mb-4 flex gap-1 rounded bg-white/5 p-1">
         <button
@@ -224,6 +239,7 @@ export function WaiterClient({
         <div>
           {ordersError && <p className="mb-3 rounded bg-red-950 p-2 text-sm text-red-200">{ordersError}</p>}
           {cancelError && <p role="alert" className="mb-3 text-sm text-red-400">{cancelError}</p>}
+          {pickedUpError && <p role="alert" className="mb-3 text-sm text-red-400">{pickedUpError}</p>}
 
           {pending.length > 0 && (
             <ul className="mb-4 space-y-3">

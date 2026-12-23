@@ -312,15 +312,67 @@ describe('sendQueuedCollects', () => {
     expect(stillQueued.map((c) => c.orderId).sort()).toEqual([a.orderId, b.orderId].sort())
   })
 
-  it('removes a queued collect action on any definite rejection — nothing more retrying can do', async () => {
+  it('removes a queued collect action once the fresh order shows it is already picked up (nothing lost, B8 review point 1)', async () => {
     const a = collect()
     await saveQueuedCollect(a)
-    vi.stubGlobal('fetch', vi.fn(async () => jsonResponse(409, { error: 'This order has already been picked up' })))
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => jsonResponse(409, { error: 'This order has already been picked up', order: { collectedAt: '2026-12-23T10:00:00.000Z' } }))
+    )
 
     const result = await sendQueuedCollects()
 
-    expect(result).toEqual({ sent: [], failed: [a.orderId], networkDown: false })
+    expect(result).toEqual({ sent: [a.orderId], failed: [], networkDown: false })
     expect(await listQueuedCollects()).toHaveLength(0)
+  })
+
+  it.each([401, 403, 409, 429, 500])(
+    'keeps a queued collect action with its reason on a real %i rejection — never dropped silently (B8 review points 1 and 2)',
+    async (status) => {
+      const a = collect()
+      await saveQueuedCollect(a)
+      vi.stubGlobal('fetch', vi.fn(async () => jsonResponse(status, { error: 'This order changed', order: { collectedAt: null } })))
+
+      const result = await sendQueuedCollects()
+
+      expect(result).toEqual({ sent: [], failed: [a.orderId], networkDown: false })
+      const stillQueued = await listQueuedCollects()
+      expect(stillQueued).toHaveLength(1)
+      expect(stillQueued[0].lastError).toBe('This order changed')
+    }
+  )
+
+  it('treats a timed-out request the same as a dropped connection, not a rejection (B8 review point 6)', async () => {
+    const a = collect()
+    await saveQueuedCollect(a)
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => {
+        throw new DOMException('The operation was aborted.', 'AbortError')
+      })
+    )
+
+    const result = await sendQueuedCollects()
+
+    expect(result.networkDown).toBe(true)
+    expect(await listQueuedCollects()).toHaveLength(1)
+  })
+
+  it('sends who actually tapped it, so the server can hold it if a different person is now signed in (B8 review point 5)', async () => {
+    const a = collect({ tappedByUserId: 'user-sara' })
+    await saveQueuedCollect(a)
+    let sentBody: Record<string, unknown> = {}
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (_url: string, init: { body: string }) => {
+        sentBody = JSON.parse(init.body)
+        return jsonResponse(200, { id: 'x' })
+      })
+    )
+
+    await sendQueuedCollects()
+
+    expect(sentBody.tappedByUserId).toBe('user-sara')
   })
 })
 
@@ -396,14 +448,177 @@ describe('sendQueuedTillActions', () => {
     expect(stillQueued.map((x) => x.orderId).sort()).toEqual([a.orderId, b.orderId].sort())
   })
 
-  it('removes a queued till action on any definite rejection — nothing more retrying can do', async () => {
+  it('removes a queued hand-over once the fresh order shows it is already handed over (nothing lost, B8 review point 1)', async () => {
     const a = tillAction({ action: 'hand-over' })
     await saveQueuedTillAction(a)
-    vi.stubGlobal('fetch', vi.fn(async () => jsonResponse(409, { error: 'This order has already been handed over' })))
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () =>
+        jsonResponse(409, { error: 'This order has already been handed over', order: { status: 'PAID', collectedAt: '2026-12-23T10:00:00.000Z' } })
+      )
+    )
+
+    const result = await sendQueuedTillActions()
+
+    expect(result).toEqual({ sent: [a.orderId], failed: [], networkDown: false })
+    expect(await listQueuedTillActions()).toHaveLength(0)
+  })
+
+  it('removes a queued pay once the fresh order shows it is already paid (nothing lost, B8 review point 1)', async () => {
+    const a = tillAction({ action: 'pay' })
+    await saveQueuedTillAction(a)
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => jsonResponse(409, { error: 'This order changed or is already paid', order: { status: 'PAID', totalCents: 4500 } }))
+    )
+
+    const result = await sendQueuedTillActions()
+
+    expect(result).toEqual({ sent: [a.orderId], failed: [], networkDown: false })
+    expect(await listQueuedTillActions()).toHaveLength(0)
+  })
+
+  it.each([401, 403, 429, 500])(
+    'keeps a queued hand-over with its reason on a real %i rejection — never dropped silently (B8 review points 1 and 2)',
+    async (status) => {
+      const a = tillAction({ action: 'hand-over' })
+      await saveQueuedTillAction(a)
+      vi.stubGlobal(
+        'fetch',
+        vi.fn(async () => jsonResponse(status, { error: 'This order was cancelled', order: { status: 'CANCELLED', collectedAt: null } }))
+      )
+
+      const result = await sendQueuedTillActions()
+
+      expect(result).toEqual({ sent: [], failed: [a.orderId], networkDown: false })
+      const stillQueued = await listQueuedTillActions()
+      expect(stillQueued).toHaveLength(1)
+      expect(stillQueued[0].lastError).toBe('This order was cancelled')
+    }
+  )
+
+  it('treats a timed-out request the same as a dropped connection, not a rejection (B8 review point 6)', async () => {
+    const a = tillAction({ action: 'pay' })
+    await saveQueuedTillAction(a)
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => {
+        throw new DOMException('The operation was aborted.', 'AbortError')
+      })
+    )
+
+    const result = await sendQueuedTillActions()
+
+    expect(result.networkDown).toBe(true)
+    expect(await listQueuedTillActions()).toHaveLength(1)
+  })
+
+  it('sends who actually tapped it, so the server can hold it if a different person is now signed in (B8 review point 5)', async () => {
+    const a = tillAction({ action: 'pay', tappedByUserId: 'user-omar' })
+    await saveQueuedTillAction(a)
+    let sentBody: Record<string, unknown> = {}
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (_url: string, init: { body: string }) => {
+        sentBody = JSON.parse(init.body)
+        return jsonResponse(200, { id: 'x' })
+      })
+    )
+
+    await sendQueuedTillActions()
+
+    expect(sentBody.tappedByUserId).toBe('user-omar')
+  })
+
+  it('self-heals a pay stuck on a stale version left by a sibling hand-over for the same order, instead of losing the payment (B8 review point 3)', async () => {
+    const a = tillAction({ action: 'pay', version: 3, expectedTotalCents: 4500 })
+    await saveQueuedTillAction(a)
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () =>
+        jsonResponse(409, { error: 'This order changed or is already paid', order: { status: 'PLACED', totalCents: 4500, version: 4 } })
+      )
+    )
+
+    const result = await sendQueuedTillActions()
+
+    // Not dropped, but not reported as a definite failure either — it will resend next pass
+    // with the corrected version instead of needing anyone to look at it.
+    expect(result.sent).toEqual([])
+    const stillQueued = await listQueuedTillActions()
+    expect(stillQueued).toHaveLength(1)
+    expect(stillQueued[0].version).toBe(4)
+    expect(stillQueued[0].lastError).toBeUndefined()
+  })
+
+  it('never auto-retries a pay whose amount has changed while it was queued — flags it for the cashier instead (B8 review point 3)', async () => {
+    const a = tillAction({ action: 'pay', version: 3, expectedTotalCents: 4500 })
+    await saveQueuedTillAction(a)
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () =>
+        jsonResponse(409, { error: 'This order changed or is already paid', order: { status: 'PLACED', totalCents: 6000, version: 4 } })
+      )
+    )
 
     const result = await sendQueuedTillActions()
 
     expect(result).toEqual({ sent: [], failed: [a.orderId], networkDown: false })
-    expect(await listQueuedTillActions()).toHaveLength(0)
+    const stillQueued = await listQueuedTillActions()
+    expect(stillQueued).toHaveLength(1)
+    expect(stillQueued[0].version).toBe(3)
+    expect(stillQueued[0].lastError).toMatch(/total changed/i)
+  })
+
+  it('sends a pay queued before a hand-over for the same order first, in the order they were tapped', async () => {
+    const orderId = crypto.randomUUID()
+    const pay = tillAction({ orderId, action: 'pay', queuedAt: '2026-12-23T10:00:00.000Z' })
+    const handOver = tillAction({ orderId, action: 'hand-over', queuedAt: '2026-12-23T10:00:01.000Z' })
+    await saveQueuedTillAction(pay)
+    await saveQueuedTillAction(handOver)
+    const sentOrder: string[] = []
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string) => {
+        sentOrder.push(url.endsWith('/pay') ? 'pay' : 'hand-over')
+        return jsonResponse(200, { id: 'x', status: 'PAID', collectedAt: null })
+      })
+    )
+
+    await sendQueuedTillActions()
+
+    expect(sentOrder).toEqual(['pay', 'hand-over'])
+  })
+
+  it('sends a hand-over queued before a pay for the same order first, in the order they were tapped — and both still succeed', async () => {
+    const orderId = crypto.randomUUID()
+    const handOver = tillAction({ orderId, action: 'hand-over', queuedAt: '2026-12-23T10:00:00.000Z' })
+    const pay = tillAction({ orderId, action: 'pay', version: 1, expectedTotalCents: 4500, queuedAt: '2026-12-23T10:00:01.000Z' })
+    await saveQueuedTillAction(handOver)
+    await saveQueuedTillAction(pay)
+    const sentOrder: string[] = []
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string) => {
+        if (url.endsWith('/hand-over')) {
+          sentOrder.push('hand-over')
+          return jsonResponse(200, { id: 'x', status: 'PLACED', collectedAt: '2026-12-23T10:00:02.000Z' })
+        }
+        sentOrder.push('pay')
+        // The hand-over already bumped the real version past what this pay was queued with —
+        // the order is still unpaid and the amount matches, so this must self-heal, not fail.
+        return jsonResponse(409, { error: 'This order changed or is already paid', order: { status: 'PLACED', totalCents: 4500, version: 2 } })
+      })
+    )
+
+    const result = await sendQueuedTillActions()
+
+    expect(sentOrder).toEqual(['hand-over', 'pay'])
+    expect(result.sent).toEqual([handOver.orderId])
+    const stillQueued = await listQueuedTillActions()
+    expect(stillQueued).toHaveLength(1)
+    expect(stillQueued[0].action).toBe('pay')
+    expect(stillQueued[0].version).toBe(2)
+    expect(stillQueued[0].lastError).toBeUndefined()
   })
 })

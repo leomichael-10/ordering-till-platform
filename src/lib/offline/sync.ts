@@ -4,8 +4,23 @@
 // reach the server but is rejected is handled per the real response, never by guessing.
 
 import { listQueuedOrders, markQueuedOrderFailed, removeQueuedOrder } from './queue'
-import { listQueuedCollects, removeQueuedCollect, saveQueuedCollect } from './collectQueue'
-import { listQueuedTillActions, removeQueuedTillAction } from './tillActionQueue'
+import { listQueuedCollects, markQueuedCollectFailed, removeQueuedCollect, saveQueuedCollect } from './collectQueue'
+import {
+  listQueuedTillActions,
+  markQueuedTillActionFailed,
+  removeQueuedTillAction,
+  updateQueuedTillActionVersion,
+} from './tillActionQueue'
+
+// Weak internet (a real request, just a very slow one) must not hang a sync pass forever, and
+// must never be read as a rejection: AbortSignal.timeout() makes fetch() reject the same way a
+// dropped connection does, which every send loop below already treats as "network down, keep
+// everything queued, try again later" (B8 review point 6).
+const SEND_TIMEOUT_MS = 8000
+
+function fetchWithTimeout(url: string, init: RequestInit): Promise<Response> {
+  return fetch(url, { ...init, signal: AbortSignal.timeout(SEND_TIMEOUT_MS) })
+}
 
 export type SyncOutcome = {
   sent: string[]
@@ -39,7 +54,7 @@ async function runSendLoop(): Promise<SyncOutcome> {
   for (const order of pending) {
     let response: Response
     try {
-      response = await fetch('/api/staff/orders', {
+      response = await fetchWithTimeout('/api/staff/orders', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -82,6 +97,7 @@ async function runSendLoop(): Promise<SyncOutcome> {
               slug: order.slug,
               version: created.version,
               queuedAt: new Date().toISOString(),
+              ...(order.takenByUserId ? { tappedByUserId: order.takenByUserId } : {}),
             })
           }
           if (order.printedLocally) {
@@ -90,7 +106,7 @@ async function runSendLoop(): Promise<SyncOutcome> {
             // here is not retried: the order itself has already synced successfully, and the
             // worst case is a rare duplicate ticket from the normal auto-print queue.
             try {
-              await fetch(`/api/till/orders/${created.id}/printed`, {
+              await fetchWithTimeout(`/api/till/orders/${created.id}/printed`, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({ slug: order.slug }),
@@ -129,6 +145,11 @@ export type CollectSyncOutcome = { sent: string[]; failed: string[]; networkDown
  * until the server confirms it. Same shape as sendQueuedOrders, minus the cross-tab lock — a
  * duplicate collect attempt is harmless (the version check just turns it into a 409 the server
  * has already answered), so there is nothing to coordinate between tabs here.
+ *
+ * Removed ONLY on success, or once the fresh order the server sends back shows the pickup is
+ * already recorded — never on a rejection that means something real is still unresolved (the
+ * wrong person is now signed in, the order was cancelled, a timeout, ...). Those stay queued
+ * and visible (B8 review points 1 and 2: a cashier's pickup must never silently disappear).
  */
 export async function sendQueuedCollects(): Promise<CollectSyncOutcome> {
   const pending = await listQueuedCollects()
@@ -138,10 +159,14 @@ export async function sendQueuedCollects(): Promise<CollectSyncOutcome> {
   for (const collect of pending) {
     let response: Response
     try {
-      response = await fetch(`/api/staff/orders/${collect.orderId}/collect`, {
+      response = await fetchWithTimeout(`/api/staff/orders/${collect.orderId}/collect`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ slug: collect.slug, version: collect.version }),
+        body: JSON.stringify({
+          slug: collect.slug,
+          version: collect.version,
+          ...(collect.tappedByUserId ? { tappedByUserId: collect.tappedByUserId } : {}),
+        }),
       })
     } catch {
       return { sent, failed, networkDown: true }
@@ -153,9 +178,17 @@ export async function sendQueuedCollects(): Promise<CollectSyncOutcome> {
       continue
     }
 
-    // Whatever the rejection (already picked up, the order changed, not found): the server has
-    // spoken and there is nothing more retrying can do, so this is removed either way.
-    await removeQueuedCollect(collect.orderId)
+    const body: { error?: string; order?: { collectedAt?: string | null } } | null = await response.json().catch(() => null)
+    if (body?.order?.collectedAt) {
+      // Already picked up — the goal state is already true, nothing lost (B8's "count it once").
+      await removeQueuedCollect(collect.orderId)
+      sent.push(collect.orderId)
+      continue
+    }
+
+    // A real, unresolved conflict (the order changed, was cancelled, the wrong person is now
+    // signed in, a server error, a timeout): stays queued, visibly, with the reason.
+    await markQueuedCollectFailed(collect.orderId, body?.error ?? `Server error (${response.status})`)
     failed.push(collect.orderId)
   }
 
@@ -169,6 +202,14 @@ export type TillActionSyncOutcome = { sent: string[]; failed: string[]; networkD
  * on the server, resent until the server confirms it. Same shape as sendQueuedCollects, and for
  * the same reason skips the cross-tab lock — a duplicate pay or hand-over attempt is harmless
  * (the version/collectedAt check just turns it into a 409 the server has already answered).
+ *
+ * Removed ONLY on success, or once the fresh order the server sends back shows the action's
+ * goal is already true — never on a rejection that means something real is still unresolved
+ * (B8 review points 1 and 2: a cashier's offline payment or hand-over must never silently
+ * disappear). A pay stuck behind a stale version — because a sibling hand-over for the same
+ * order reached the server first and bumped it — self-heals to the order's real current
+ * version instead of being lost, UNLESS the amount itself has changed, which is never
+ * auto-retried: that goes to the cashier to look at (point 3).
  */
 export async function sendQueuedTillActions(): Promise<TillActionSyncOutcome> {
   const pending = await listQueuedTillActions()
@@ -178,10 +219,14 @@ export async function sendQueuedTillActions(): Promise<TillActionSyncOutcome> {
   for (const action of pending) {
     let response: Response
     try {
-      response = await fetch(`/api/till/orders/${action.orderId}/${action.action}`, {
+      response = await fetchWithTimeout(`/api/till/orders/${action.orderId}/${action.action}`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ slug: action.slug, version: action.version }),
+        body: JSON.stringify({
+          slug: action.slug,
+          version: action.version,
+          ...(action.tappedByUserId ? { tappedByUserId: action.tappedByUserId } : {}),
+        }),
       })
     } catch {
       return { sent, failed, networkDown: true }
@@ -193,9 +238,47 @@ export async function sendQueuedTillActions(): Promise<TillActionSyncOutcome> {
       continue
     }
 
-    // Whatever the rejection (already paid, already handed over, the order changed): the server
-    // has spoken and there is nothing more retrying can do, so this is removed either way.
-    await removeQueuedTillAction(action.orderId, action.action)
+    const body: { error?: string; order?: { status?: string; collectedAt?: string | null; totalCents?: number; version?: number } } | null =
+      await response.json().catch(() => null)
+    const order = body?.order
+
+    if (!order) {
+      await markQueuedTillActionFailed(action.orderId, action.action, body?.error ?? `Server error (${response.status})`)
+      failed.push(action.orderId)
+      continue
+    }
+
+    const alreadyDone = action.action === 'pay' ? order.status === 'PAID' : Boolean(order.collectedAt)
+    if (alreadyDone) {
+      // The goal state is already true — nothing lost, remove it (B8's "count it once").
+      await removeQueuedTillAction(action.orderId, action.action)
+      sent.push(action.orderId)
+      continue
+    }
+
+    const stillPayable = order.status === 'PLACED' || order.status === 'CLAIMED'
+    if (action.action === 'pay' && stillPayable && typeof order.version === 'number') {
+      const amountChanged = action.expectedTotalCents !== undefined && order.totalCents !== action.expectedTotalCents
+      if (amountChanged) {
+        await markQueuedTillActionFailed(
+          action.orderId,
+          action.action,
+          'The total changed while this was offline — check the amount before charging again.'
+        )
+        failed.push(action.orderId)
+        continue
+      }
+      // A stale version left by a sibling action for the same order (e.g. a hand-over queued
+      // alongside this pay) that reached the server first — self-heal rather than lose the
+      // payment. The next pass resends with the order's real current version.
+      await updateQueuedTillActionVersion(action.orderId, action.action, order.version)
+      failed.push(action.orderId)
+      continue
+    }
+
+    // Any other rejection (cancelled, a hand-over on an order not yet paid, a server error, a
+    // timeout): a genuine, visible conflict. Stays queued, never dropped silently.
+    await markQueuedTillActionFailed(action.orderId, action.action, body?.error ?? `Server error (${response.status})`)
     failed.push(action.orderId)
   }
 

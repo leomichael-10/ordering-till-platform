@@ -14,3 +14,12 @@ export function formatFailedOrderDetails(order: QueuedStaffOrder, currency: stri
     `Reason: ${order.lastError ?? 'Unknown'}`,
   ].join('\n')
 }
+
+/**
+ * Plain-text summary of a rejected queued pickup or payment (B8 review point 2: real
+ * conflicts must stay visible, not only for new orders). Neither queue carries item lines —
+ * only the order id it refers to.
+ */
+export function formatFailedActionDetails(label: string, orderId: string, queuedAt: string, error: string | undefined): string {
+  return [`${label} not sent (queued ${queuedAt})`, `Order: ${orderId}`, `Reason: ${error ?? 'Unknown'}`].join('\n')
+}

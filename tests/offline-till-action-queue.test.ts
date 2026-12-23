@@ -1,9 +1,11 @@
 import 'fake-indexeddb/auto'
-import { beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   listQueuedTillActions,
+  markQueuedTillActionFailed,
   removeQueuedTillAction,
   saveQueuedTillAction,
+  updateQueuedTillActionVersion,
   type QueuedTillAction,
 } from '../src/lib/offline/tillActionQueue'
 
@@ -70,5 +72,56 @@ describe('offline pending-till-action queue (IndexedDB-backed)', () => {
     const listed = await listQueuedTillActions()
     expect(listed).toHaveLength(2)
     expect(listed.map((x) => x.action).sort()).toEqual(['hand-over', 'pay'])
+  })
+
+  it('keeps who tapped it, for the server to check against whoever is signed in when it finally sends', async () => {
+    const a = tillAction({ tappedByUserId: 'user-ali' })
+    await saveQueuedTillAction(a)
+    const listed = await listQueuedTillActions()
+    expect(listed[0].tappedByUserId).toBe('user-ali')
+  })
+
+  it('keeps the total the cashier saw when they tapped Pay, so a resend never charges a changed amount silently', async () => {
+    const a = tillAction({ action: 'pay', expectedTotalCents: 4500 })
+    await saveQueuedTillAction(a)
+    const listed = await listQueuedTillActions()
+    expect(listed[0].expectedTotalCents).toBe(4500)
+  })
+
+  it('marks a queued till action failed with a visible reason, without removing it', async () => {
+    const a = tillAction()
+    await saveQueuedTillAction(a)
+    await markQueuedTillActionFailed(a.orderId, a.action, 'The total changed while offline — check before charging')
+    const listed = await listQueuedTillActions()
+    expect(listed).toHaveLength(1)
+    expect(listed[0].lastError).toBe('The total changed while offline — check before charging')
+  })
+
+  it('marking a nonexistent queued till action failed does nothing', async () => {
+    await markQueuedTillActionFailed('does-not-exist', 'pay', 'whatever')
+    expect(await listQueuedTillActions()).toHaveLength(0)
+  })
+
+  it('updates a queued pay action to the order\'s current version, so a stale version left by an interleaved hand-over self-heals', async () => {
+    const a = tillAction({ action: 'pay', version: 1 })
+    await saveQueuedTillAction(a)
+    await updateQueuedTillActionVersion(a.orderId, a.action, 5)
+    const listed = await listQueuedTillActions()
+    expect(listed[0].version).toBe(5)
+  })
+})
+
+describe('saveQueuedTillAction reports whether it is actually saved (B8 review point 7)', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals()
+  })
+
+  it('resolves true once the action is actually written', async () => {
+    await expect(saveQueuedTillAction(tillAction())).resolves.toBe(true)
+  })
+
+  it('resolves false, without throwing, when this browser has no IndexedDB at all', async () => {
+    vi.stubGlobal('indexedDB', undefined)
+    await expect(saveQueuedTillAction(tillAction())).resolves.toBe(false)
   })
 })

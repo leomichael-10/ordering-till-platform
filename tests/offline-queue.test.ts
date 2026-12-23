@@ -112,3 +112,18 @@ describe('requestPersistentStorage', () => {
     await expect(requestPersistentStorage()).resolves.toBe(false)
   })
 })
+
+describe('saveQueuedOrder reports whether the order is actually saved (B8 review point 7)', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals()
+  })
+
+  it('resolves true once the order is actually written', async () => {
+    await expect(saveQueuedOrder(order())).resolves.toBe(true)
+  })
+
+  it('resolves false, without throwing, when this browser has no IndexedDB at all', async () => {
+    vi.stubGlobal('indexedDB', undefined)
+    await expect(saveQueuedOrder(order())).resolves.toBe(false)
+  })
+})

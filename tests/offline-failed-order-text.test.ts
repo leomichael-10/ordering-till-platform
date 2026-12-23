@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { formatFailedOrderDetails } from '../src/lib/offline/failedOrderText'
+import { formatFailedActionDetails, formatFailedOrderDetails } from '../src/lib/offline/failedOrderText'
 import type { QueuedStaffOrder } from '../src/lib/offline/queue'
 
 function order(overrides: Partial<QueuedStaffOrder> = {}): QueuedStaffOrder {
@@ -33,6 +33,20 @@ describe('formatFailedOrderDetails', () => {
 
   it('falls back to "Unknown" when the order somehow has no recorded error', () => {
     const text = formatFailedOrderDetails(order({ lastError: undefined }), 'EGP')
+    expect(text).toContain('Unknown')
+  })
+})
+
+describe('formatFailedActionDetails (B8 review point 2: pickups and payments, not only new orders)', () => {
+  it('names the action, the order and the server\'s own rejection reason', () => {
+    const text = formatFailedActionDetails('Payment', 'order-123', '2026-12-23T10:00:00.000Z', 'This order changed')
+    expect(text).toContain('Payment')
+    expect(text).toContain('order-123')
+    expect(text).toContain('This order changed')
+  })
+
+  it('falls back to "Unknown" when there is no recorded error', () => {
+    const text = formatFailedActionDetails('Pickup', 'order-123', '2026-12-23T10:00:00.000Z', undefined)
     expect(text).toContain('Unknown')
   })
 })

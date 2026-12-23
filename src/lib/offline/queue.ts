@@ -46,9 +46,20 @@ export type QueuedStaffOrder = {
   pickedUpOffline?: boolean
 }
 
-export async function saveQueuedOrder(order: QueuedStaffOrder): Promise<void> {
-  if (!hasIndexedDb()) return
-  await withStore(STORES.pendingOrders, 'readwrite', (store) => store.put(order))
+/**
+ * Returns whether the order is actually durably saved on this device. The caller must never
+ * tell staff an order is "saved, will send automatically" when this returns false — IndexedDB
+ * may be missing entirely (an old browser, a locked-down private-browsing mode) or the write
+ * itself may fail (storage quota) (B8 review point 7).
+ */
+export async function saveQueuedOrder(order: QueuedStaffOrder): Promise<boolean> {
+  if (!hasIndexedDb()) return false
+  try {
+    await withStore(STORES.pendingOrders, 'readwrite', (store) => store.put(order))
+    return true
+  } catch {
+    return false
+  }
 }
 
 export async function removeQueuedOrder(idempotencyKey: string): Promise<void> {

@@ -11,10 +11,23 @@ import { serializeStaffOrder, staffOrderInclude } from '../../../../../../lib/st
  */
 export async function POST(request: Request, { params }: { params: Promise<{ id: string }> }) {
   const { id } = await params
-  const body = await readJson<{ slug?: unknown }>(request)
+  const body = await readJson<{ slug?: unknown; tappedByUserId?: unknown }>(request)
   const auth = await tillStaff(request, body?.slug)
   if ('response' in auth) return auth.response
   const { accountId, userId } = auth.staff
+  if (body?.tappedByUserId !== undefined && typeof body.tappedByUserId !== 'string') {
+    return NextResponse.json({ error: 'Missing or invalid fields' }, { status: 400 })
+  }
+
+  // Whoever actually tapped Hand over (captured offline) must still be the one signed in now,
+  // or this device has since signed in as someone else and the hand-over is held rather than
+  // credited to the wrong cashier (B8 review point 5, same idea as orders' B9 check).
+  if (body!.tappedByUserId !== undefined && body!.tappedByUserId !== userId) {
+    return NextResponse.json(
+      { error: 'Someone else is signed in now. This hand-over will send once the person who tapped it signs back in.' },
+      { status: 403 }
+    )
+  }
 
   const updated = await prisma.order.updateMany({
     where: {

@@ -34,9 +34,14 @@ self.addEventListener('fetch', (event) => {
   event.respondWith(networkFirstWithCacheFallback(request))
 })
 
+// Weak internet (a real server, just a slow one) must not make a page wait indefinitely before
+// it falls back to its last cached copy — a timeout here is read the same as a dropped
+// connection, never as "this page doesn't exist" (B8 review point 6).
+const NETWORK_TIMEOUT_MS = 4000
+
 async function networkFirstWithCacheFallback(request) {
   try {
-    const response = await fetch(request)
+    const response = await fetch(request, { signal: AbortSignal.timeout(NETWORK_TIMEOUT_MS) })
     if (response.ok) {
       const cache = await caches.open(CACHE_NAME)
       cache.put(request, response.clone())

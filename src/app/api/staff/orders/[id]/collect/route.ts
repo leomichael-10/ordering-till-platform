@@ -13,8 +13,11 @@ import { serializeStaffOrder, staffOrderInclude } from '../../../../../../lib/st
  */
 export async function POST(request: Request, { params }: { params: Promise<{ id: string }> }) {
   const { id } = await params
-  const body = await readJson<{ slug?: unknown; version?: unknown }>(request)
-  if (typeof body?.slug !== 'string' || typeof body.version !== 'number') {
+  const body = await readJson<{ slug?: unknown; version?: unknown; tappedByUserId?: unknown }>(request)
+  if (
+    typeof body?.slug !== 'string' || typeof body.version !== 'number' ||
+    (body.tappedByUserId !== undefined && typeof body.tappedByUserId !== 'string')
+  ) {
     return NextResponse.json({ error: 'Missing or invalid fields' }, { status: 400 })
   }
   let staff
@@ -25,8 +28,20 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
   }
   const { accountId, userId } = staff
 
+  // Whoever actually tapped "picked up" (captured offline) must still be the one signed in
+  // now, or this device has since signed in as someone else and the pickup is held rather
+  // than credited to the wrong person (B8 review point 5, same idea as orders' B9 check).
+  if (body.tappedByUserId !== undefined && body.tappedByUserId !== userId) {
+    return NextResponse.json(
+      { error: 'Someone else is signed in now. This pickup will send once the person who tapped it signs back in.' },
+      { status: 403 }
+    )
+  }
+
   const updated = await prisma.order.updateMany({
-    where: { id, accountId, createdById: userId, status: 'PLACED', collectedAt: null, version: body.version },
+    // A cashier may have already paid this waiter order before the waiter could tap "picked
+    // up" themselves (B8 review point 4) — pickup and payment are separate facts, in any order.
+    where: { id, accountId, createdById: userId, status: { in: ['PLACED', 'PAID'] }, collectedAt: null, version: body.version },
     data: { collectedAt: new Date(), collectedById: userId, version: { increment: 1 } },
   })
 

@@ -1018,6 +1018,100 @@ describe('a waiter marks their own order picked up (B6)', () => {
     expect(body.error).toBe('This order changed')
     expect(body.order.id).toBe(mine.body.id)
   })
+
+  it('marks an already-paid order picked up too (the cashier paid it before the waiter could), B8 review point 4', async () => {
+    const mine = await waiterOrder()
+    const paid = await (
+      await pay(jsonRequest(`/api/till/orders/${mine.body.id}/pay`, await cookieFor('choco', 'omar'), { slug: 'choco', version: mine.body.version }), idParams(mine.body.id))
+    ).json()
+    const response = await collectOwnOrder(
+      jsonRequest(`/api/staff/orders/${mine.body.id}/collect`, await cookieFor('choco', 'sara'), { slug: 'choco', version: paid.version }),
+      idParams(mine.body.id)
+    )
+    expect(response.status).toBe(200)
+    const body = await response.json()
+    expect(body.collectedAt).not.toBeNull()
+  })
+})
+
+describe('cashier actions stay under whoever actually tapped them (B8 review point 5)', () => {
+  it('refuses to record a pickup under a different person than who actually tapped it', async () => {
+    const mine = await waiterOrder()
+    const omar = await prisma.user.findFirstOrThrow({ where: { username: 'omar' } })
+    const response = await collectOwnOrder(
+      jsonRequest(`/api/staff/orders/${mine.body.id}/collect`, await cookieFor('choco', 'sara'), {
+        slug: 'choco', version: mine.body.version, tappedByUserId: omar.id,
+      }),
+      idParams(mine.body.id)
+    )
+    expect(response.status).toBe(403)
+    const body = await response.json()
+    expect(body.error).toMatch(/signed in/i)
+  })
+
+  it('records a pickup normally when the person who tapped it is still the one signed in', async () => {
+    const mine = await waiterOrder()
+    const sara = await prisma.user.findFirstOrThrow({ where: { username: 'sara' } })
+    const response = await collectOwnOrder(
+      jsonRequest(`/api/staff/orders/${mine.body.id}/collect`, await cookieFor('choco', 'sara'), {
+        slug: 'choco', version: mine.body.version, tappedByUserId: sara.id,
+      }),
+      idParams(mine.body.id)
+    )
+    expect(response.status).toBe(200)
+  })
+
+  it('refuses to record a payment under a different cashier than who actually tapped Paid', async () => {
+    const mine = await waiterOrder()
+    const sara = await prisma.user.findFirstOrThrow({ where: { username: 'sara' } })
+    const response = await pay(
+      jsonRequest(`/api/till/orders/${mine.body.id}/pay`, await cookieFor('choco', 'omar'), {
+        slug: 'choco', version: mine.body.version, tappedByUserId: sara.id,
+      }),
+      idParams(mine.body.id)
+    )
+    expect(response.status).toBe(403)
+    const body = await response.json()
+    expect(body.error).toMatch(/signed in/i)
+  })
+
+  it('records a payment normally when the cashier who tapped Paid is still the one signed in', async () => {
+    const mine = await waiterOrder()
+    const omar = await prisma.user.findFirstOrThrow({ where: { username: 'omar' } })
+    const response = await pay(
+      jsonRequest(`/api/till/orders/${mine.body.id}/pay`, await cookieFor('choco', 'omar'), {
+        slug: 'choco', version: mine.body.version, tappedByUserId: omar.id,
+      }),
+      idParams(mine.body.id)
+    )
+    expect(response.status).toBe(200)
+  })
+
+  it('refuses to record a hand-over under a different cashier than who actually tapped it', async () => {
+    const mine = await waiterOrder()
+    const sara = await prisma.user.findFirstOrThrow({ where: { username: 'sara' } })
+    const response = await handOver(
+      jsonRequest(`/api/till/orders/${mine.body.id}/hand-over`, await cookieFor('choco', 'omar'), {
+        slug: 'choco', tappedByUserId: sara.id,
+      }),
+      idParams(mine.body.id)
+    )
+    expect(response.status).toBe(403)
+    const body = await response.json()
+    expect(body.error).toMatch(/signed in/i)
+  })
+
+  it('records a hand-over normally when the cashier who tapped it is still the one signed in', async () => {
+    const mine = await waiterOrder()
+    const omar = await prisma.user.findFirstOrThrow({ where: { username: 'omar' } })
+    const response = await handOver(
+      jsonRequest(`/api/till/orders/${mine.body.id}/hand-over`, await cookieFor('choco', 'omar'), {
+        slug: 'choco', tappedByUserId: omar.id,
+      }),
+      idParams(mine.body.id)
+    )
+    expect(response.status).toBe(200)
+  })
 })
 
 describe('orders are never sent as the wrong person (B9)', () => {

@@ -250,19 +250,24 @@ export function TillClient({
     const queueable = path === 'pay' || path === 'hand-over'
     const orderId = found.id
     const version = found.version
+    let savedLocally = true
     if (queueable) {
-      await saveQueuedTillAction({ orderId, slug, version, action: path, queuedAt: new Date().toISOString() })
+      savedLocally = await saveQueuedTillAction({
+        orderId, slug, version, action: path, queuedAt: new Date().toISOString(),
+        tappedByUserId: userId,
+        ...(path === 'pay' ? { expectedTotalCents: found.totalCents } : {}),
+      })
     }
     try {
       const response = await fetch(`/api/till/orders/${orderId}/${path}`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ slug, version, ...extra }),
+        body: JSON.stringify({ slug, version, ...(queueable ? { tappedByUserId: userId } : {}), ...extra }),
       })
       const body = await response.json()
-      // The server has answered either way — this queued copy is no longer needed.
-      if (queueable) await removeQueuedTillAction(orderId, path)
       if (response.ok) {
+        // Succeeded outright — this queued copy (if any) is no longer needed.
+        if (queueable) await removeQueuedTillAction(orderId, path)
         setFound(body as StaffOrder)
         setLookupMessage(
           path === 'hand-over'
@@ -275,17 +280,34 @@ export function TillClient({
         )
       } else {
         if (body.order) setFound(body.order as StaffOrder)
+        const alreadyDone = queueable && (path === 'pay' ? body.order?.status === 'PAID' : Boolean(body.order?.collectedAt))
+        if (queueable && alreadyDone) {
+          // The goal state is already true — nothing lost, remove it (B8's "count it once").
+          await removeQueuedTillAction(orderId, path)
+        } else if (queueable) {
+          // A real, unresolved conflict, or a stale version left by a sibling action for this
+          // same order: leave it queued (never dropped silently, point 1) and let the sync
+          // loop's own resend logic self-heal a stale version or surface a real one visibly
+          // in FailedOrdersPanel (points 2 and 3) — right away, not on the next backoff tick.
+          offlineSync.refresh()
+        }
         setLookupMessage(body.error ?? 'That did not work')
       }
       loadRecent()
     } catch {
       if (queueable) {
-        // Saved above, before the attempt — the sync loop sends it once the connection
-        // returns, even if this tab closes before then.
-        offlineSync.refresh()
-        setLookupMessage(
-          `No connection. Saved on this device — it will ${path === 'pay' ? 'charge' : 'hand over'} automatically once the connection returns.`
-        )
+        if (!savedLocally) {
+          // Neither the live request nor the local save worked: this action is NOT safe
+          // anywhere. Never claim otherwise (point 7).
+          setLookupMessage('Could not save this on this device. Check the connection and try again — nothing was changed.')
+        } else {
+          // Saved above, before the attempt — the sync loop sends it once the connection
+          // returns, even if this tab closes before then.
+          offlineSync.refresh()
+          setLookupMessage(
+            `No connection. Saved on this device — it will ${path === 'pay' ? 'charge' : 'hand over'} automatically once the connection returns.`
+          )
+        }
       } else {
         setLookupMessage(
           `${path === 'void' ? 'Voiding' : 'Undoing a hand-over'} needs an internet connection. Nothing was changed. Try again once connected.`
@@ -342,6 +364,8 @@ export function TillClient({
       {offline && <p className="mb-3 rounded bg-amber-500/20 p-2 text-sm text-amber-200">Offline. Reconnecting…</p>}
       <FailedOrdersPanel
         orders={offlineSync.pending.filter((order) => order.lastError)}
+        collects={offlineSync.pendingCollects.filter((c) => c.lastError)}
+        tillActions={offlineSync.pendingTillActions.filter((a) => a.lastError)}
         currency={currency}
         onRetry={offlineSync.refresh}
       />
