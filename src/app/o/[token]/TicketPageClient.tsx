@@ -2,7 +2,8 @@
 
 import { useEffect, useRef, useState } from 'react'
 import QRCode from 'qrcode'
-import { ticketPollingDone, ticketUrl } from '../../../lib/ticket'
+import { ticketPollingDone, ticketSteps, ticketUrl } from '../../../lib/ticket'
+import { accentVars } from '../../../lib/accent'
 import { formatPrice } from '../../../lib/price'
 
 type OrderStatus = 'PLACED' | 'CLAIMED' | 'PAID' | 'CANCELLED'
@@ -13,6 +14,7 @@ type TicketOrder = {
   status: OrderStatus
   businessName: string
   currency: string
+  accentColor?: string | null
   lines: { nameSnapshot: string; unitPriceCents: number; qty: number; isGift: boolean }[]
   subtotalCents: number
   giftCents: number
@@ -106,63 +108,102 @@ export function TicketPageClient({ token, initialOrder }: { token: string; initi
     }
   }
 
+  const steps = ticketSteps(order)
+  const statusLine = order.collectedAt ? 'Collected — enjoy!' : STATUS_COPY[order.status]
+
   return (
-    <div className="mx-auto max-w-sm p-6">
-      <h1 className="mb-4 text-xl font-semibold" dir="auto">{order.businessName}</h1>
+    <div className="brand min-h-dvh" style={accentVars(order.accentColor) as React.CSSProperties}>
+      <header className="bg-accent px-4 pb-5 pt-[max(1.25rem,env(safe-area-inset-top))] text-accent-fg">
+        <div className="mx-auto max-w-sm">
+          <p className="text-sm font-semibold uppercase tracking-wide opacity-90">Your order</p>
+          <h1 className="text-2xl font-bold leading-tight" dir="auto">{order.businessName}</h1>
+        </div>
+      </header>
 
-      <div className="mb-4 rounded bg-white p-4 text-center">
-        <canvas ref={canvasRef} width={240} height={240} className="mx-auto" />
-        <p className="mt-3 text-sm font-medium text-black/70">Show this to the cashier</p>
-        {/* As large as the QR: the cashier can type it if the camera cannot read the screen. */}
-        <p className="mx-auto w-[240px] break-all font-mono text-[3.25rem] font-black leading-tight tracking-wider text-black">{order.code}</p>
-      </div>
+      <main className="mx-auto max-w-sm p-4 pb-[max(1.5rem,env(safe-area-inset-bottom))]">
+        {steps.length > 0 ? (
+          <ol aria-label="Order progress" className="mb-4 grid grid-cols-3 gap-2">
+            {steps.map((step) => (
+              <li
+                key={step.label}
+                aria-current={step.state === 'current' ? 'step' : undefined}
+                className={`rounded-xl px-2 py-3 text-center text-base font-semibold ${
+                  step.state === 'done'
+                    ? 'bg-accent text-accent-fg'
+                    : step.state === 'current'
+                      ? 'border-2 border-accent bg-surface text-accent-strong'
+                      : 'border border-line bg-surface text-ink-soft'
+                }`}
+              >
+                <span aria-hidden="true">{step.state === 'done' ? '✓ ' : ''}</span>
+                {step.label}
+                <span className="sr-only">{step.state === 'done' ? ' (done)' : step.state === 'current' ? ' (next)' : ''}</span>
+              </li>
+            ))}
+          </ol>
+        ) : null}
 
-      <p className="mb-4 rounded bg-black/5 p-3 text-center font-medium dark:bg-white/10">{order.collectedAt ? 'Collected — enjoy!' : STATUS_COPY[order.status]}</p>
-
-      <ul className="mb-2 space-y-1">
-        {order.lines.map((line, i) => (
-          <li key={i} className="flex justify-between text-sm">
-            <span>
-              {line.qty}× <span dir="auto">{line.nameSnapshot}</span>
-              {line.isGift && ' (gift)'}
-            </span>
-            <span>{line.isGift ? formatPrice(0, order.currency) : formatPrice(line.unitPriceCents * line.qty, order.currency)}</span>
-          </li>
-        ))}
-      </ul>
-
-      <div className="mb-6 space-y-1 text-sm">
-        <p className="flex justify-between">
-          <span>Subtotal</span>
-          <span>{formatPrice(order.subtotalCents, order.currency)}</span>
+        <p role="status" className={`mb-4 rounded-xl p-3 text-center text-lg font-semibold ${order.status === 'CANCELLED' ? 'bg-red-100 text-red-900 dark:bg-red-950 dark:text-red-100' : 'bg-muted text-ink'}`}>
+          {statusLine}
         </p>
-        {order.giftCents > 0 && (
-          <p className="flex justify-between text-black/60 dark:text-white/60">
-            <span>Gifts</span>
-            <span>−{formatPrice(order.giftCents, order.currency)}</span>
-          </p>
-        )}
-        {order.discountCents > 0 && (
-          <p className="flex justify-between text-black/60 dark:text-white/60">
-            <span>Staff discount</span>
-            <span>−{formatPrice(order.discountCents, order.currency)}</span>
-          </p>
-        )}
-        <p className="flex justify-between text-lg font-semibold">
-          <span>Total</span>
-          <span>{formatPrice(order.totalCents, order.currency)}</span>
-        </p>
-      </div>
 
-      {cancelError && <p className="mb-4 text-sm text-red-700 dark:text-red-400">{cancelError}</p>}
+        <div className="mb-4 rounded-2xl bg-white p-4 text-center shadow-sm">
+          <canvas ref={canvasRef} width={240} height={240} className="mx-auto" />
+          <p className="mt-3 text-sm font-semibold text-black/70">Show this to the cashier</p>
+          {/* As large as the QR: the cashier can type it if the camera cannot read the screen. */}
+          <p className="mx-auto w-[240px] break-all font-mono text-[3.25rem] font-black leading-tight tracking-wider text-black">{order.code}</p>
+        </div>
 
-      <button
-        onClick={handleCancel}
-        disabled={order.status !== 'PLACED' || cancelling}
-        className="w-full text-center text-sm text-red-700 underline disabled:text-black/30 disabled:no-underline dark:text-red-400 dark:disabled:text-white/30"
-      >
-        Cancel order
-      </button>
+        <section aria-label="What you ordered" className="mb-4 rounded-2xl border border-line bg-surface p-4">
+          <ul className="mb-3 space-y-2">
+            {order.lines.map((line, i) => (
+              <li key={i} className="flex justify-between gap-3 text-base">
+                <span className="min-w-0 break-words">
+                  {line.qty}× <span dir="auto">{line.nameSnapshot}</span>
+                  {line.isGift && ' (gift)'}
+                </span>
+                <span className="shrink-0">{line.isGift ? formatPrice(0, order.currency) : formatPrice(line.unitPriceCents * line.qty, order.currency)}</span>
+              </li>
+            ))}
+          </ul>
+
+          <div className="space-y-1 border-t border-line pt-3 text-base">
+            <p className="flex justify-between">
+              <span>Subtotal</span>
+              <span>{formatPrice(order.subtotalCents, order.currency)}</span>
+            </p>
+            {order.giftCents > 0 && (
+              <p className="flex justify-between text-ink-soft">
+                <span>Gifts</span>
+                <span>−{formatPrice(order.giftCents, order.currency)}</span>
+              </p>
+            )}
+            {order.discountCents > 0 && (
+              <p className="flex justify-between text-ink-soft">
+                <span>Staff discount</span>
+                <span>−{formatPrice(order.discountCents, order.currency)}</span>
+              </p>
+            )}
+            <p className="flex justify-between text-xl font-bold">
+              <span>Total</span>
+              <span>{formatPrice(order.totalCents, order.currency)}</span>
+            </p>
+          </div>
+        </section>
+
+        {cancelError && <p role="alert" className="mb-4 text-base text-red-700 dark:text-red-400">{cancelError}</p>}
+
+        {order.status === 'PLACED' && (
+          <button
+            type="button"
+            onClick={handleCancel}
+            disabled={cancelling}
+            className="min-h-12 w-full rounded-xl border border-red-300 text-base font-semibold text-red-700 disabled:opacity-50 dark:border-red-800 dark:text-red-400"
+          >
+            {cancelling ? 'Cancelling…' : 'Cancel order'}
+          </button>
+        )}
+      </main>
     </div>
   )
 }

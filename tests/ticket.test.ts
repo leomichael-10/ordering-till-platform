@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { ticketPollingDone, ticketUrl } from '../src/lib/ticket'
+import { ticketPollingDone, ticketSteps, ticketUrl } from '../src/lib/ticket'
 
 describe('ticketPollingDone (E1)', () => {
   it('keeps polling while the order is placed', () => {
@@ -26,5 +26,23 @@ describe('ticketUrl (E2)', () => {
   })
   it('is a relative link when neither is known', () => {
     expect(ticketUrl('abc', { origin: undefined, baseUrl: undefined })).toBe('/o/abc')
+  })
+})
+
+describe('ticketSteps (F3)', () => {
+  const states = (order: { status: string; collectedAt?: string | null }) => ticketSteps(order).map((step) => `${step.label}:${step.state}`)
+
+  it('a new order is Ordered, waiting to be Paid', () => {
+    expect(states({ status: 'PLACED' })).toEqual(['Ordered:done', 'Paid:current', 'Collected:todo'])
+    expect(states({ status: 'CLAIMED' })).toEqual(['Ordered:done', 'Paid:current', 'Collected:todo'])
+  })
+  it('a paid order is waiting to be Collected', () => {
+    expect(states({ status: 'PAID' })).toEqual(['Ordered:done', 'Paid:done', 'Collected:current'])
+  })
+  it('a handed-over order has every step done', () => {
+    expect(states({ status: 'PAID', collectedAt: '2026-12-23T10:00:00Z' })).toEqual(['Ordered:done', 'Paid:done', 'Collected:done'])
+  })
+  it('a cancelled order has no steps', () => {
+    expect(ticketSteps({ status: 'CANCELLED' })).toEqual([])
   })
 })

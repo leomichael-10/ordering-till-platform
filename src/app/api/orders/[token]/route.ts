@@ -7,7 +7,7 @@ export async function GET(_request: Request, { params }: { params: Promise<{ tok
   const order = await prisma.order.findUnique({
     where: { token },
     include: {
-      account: { select: { name: true, currency: true } },
+      account: { select: { name: true, currency: true, accentColor: true } },
       lines: { select: { nameSnapshot: true, unitPriceCents: true, qty: true, isGift: true }, orderBy: { id: 'asc' } },
     },
   })
@@ -22,6 +22,7 @@ export async function GET(_request: Request, { params }: { params: Promise<{ tok
     status: order.status,
     businessName: order.account.name,
     currency: order.account.currency,
+    accentColor: order.account.accentColor,
     lines: order.lines,
     subtotalCents: order.subtotalCents,
     giftCents: order.giftCents,

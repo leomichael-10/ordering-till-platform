@@ -82,3 +82,16 @@ describe('GET /api/b/[slug]/menu', () => {
     expect(body.items.some((i: { id: string }) => i.id === chocoItem.id)).toBe(false)
   })
 })
+
+describe('accent colour on the customer pages (F2)', () => {
+  it('the menu carries the business accent colour, or null', async () => {
+    const account = await prisma.account.findUniqueOrThrow({ where: { slug: 'choco' } })
+    try {
+      expect((await (await menuRequest('choco')).json()).accentColor).toBeNull()
+      await prisma.account.update({ where: { id: account.id }, data: { accentColor: '#1e3a8a' } })
+      expect((await (await menuRequest('choco')).json()).accentColor).toBe('#1e3a8a')
+    } finally {
+      await prisma.account.update({ where: { id: account.id }, data: { accentColor: null } })
+    }
+  })
+})

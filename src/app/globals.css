@@ -38,6 +38,17 @@
   color-scheme: dark;
 }
 
+/* A business's own accent (F2): inline --accent/--accent-fg plus readable text versions. */
+.brand {
+  --accent-strong: var(--brand-strong-light, #92400e);
+}
+
+@media (prefers-color-scheme: dark) {
+  .brand {
+    --accent-strong: var(--brand-strong-dark, #fbbf24);
+  }
+}
+
 @theme inline {
   --color-page: var(--page);
   --color-surface: var(--surface);

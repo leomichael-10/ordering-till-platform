@@ -5,6 +5,11 @@ import Link from 'next/link'
 import { addItem, cartItemCount, checkCart, loadCart, saveCart, setQty, type CartLine } from '../../lib/cart'
 import { currentOrderLines, groupMenu } from '../../lib/menuGroups'
 import { formatPrice } from '../../lib/price'
+import { accentVars } from '../../lib/accent'
+import { Skeleton } from '../../components/ui/Skeleton'
+import { ErrorState } from '../../components/ui/ErrorState'
+import { EmptyState } from '../../components/ui/EmptyState'
+import { Badge } from '../../components/ui/Badge'
 
 type MenuItem = {
   id: string
@@ -17,6 +22,7 @@ type MenuItem = {
 type MenuResponse = {
   businessName: string
   currency: string
+  accentColor: string | null
   orderingOpen: boolean
   items: MenuItem[]
 }
@@ -73,31 +79,51 @@ export function MenuPageClient({ slug }: { slug: string }) {
   const qtyOf = (menuItemId: string) => cart.find((line) => line.menuItemId === menuItemId)?.qty ?? 0
 
   if (loading) {
-    return <p className="p-6 text-sm text-black/60 dark:text-white/60">Loading…</p>
+    return (
+      <main className="mx-auto max-w-2xl p-4">
+        <Skeleton lines={5} label="Loading the menu" />
+      </main>
+    )
   }
 
   if (error || !menu) {
     return (
-      <div className="p-6">
-        <p role="alert" className="mb-3 text-sm text-red-700 dark:text-red-400">{error ?? 'Could not load the menu.'} Check your connection.</p>
-        <button type="button" onClick={() => { setLoading(true); loadMenu() }} className="min-h-12 rounded bg-foreground px-4 text-background">
-          Try again
-        </button>
-      </div>
+      <main className="mx-auto max-w-2xl p-4">
+        <ErrorState
+          message={`${error ?? 'Could not load the menu.'} Check your connection.`}
+          onRetry={() => {
+            setLoading(true)
+            loadMenu()
+          }}
+        />
+      </main>
     )
   }
 
+  const brand = accentVars(menu.accentColor) as React.CSSProperties
+  const header = (
+    <header className="bg-accent px-4 pb-5 pt-[max(1.25rem,env(safe-area-inset-top))] text-accent-fg">
+      <div className="mx-auto max-w-2xl">
+        <p className="text-sm font-semibold uppercase tracking-wide opacity-90">Order here, pay at the counter</p>
+        <h1 className="text-2xl font-bold leading-tight" dir="auto">{menu.businessName}</h1>
+      </div>
+    </header>
+  )
+
   if (!menu.orderingOpen) {
     return (
-      <div className="p-6">
-        <h1 className="mb-2 text-xl font-semibold" dir="auto">{menu.businessName}</h1>
-        <p className="text-sm text-black/60 dark:text-white/60">Ordering is closed right now. Check back soon.</p>
+      <div className="brand min-h-dvh" style={brand}>
+        {header}
+        <main className="mx-auto max-w-2xl p-4">
+          <EmptyState title="Ordering is closed right now">Check back soon.</EmptyState>
+        </main>
       </div>
     )
   }
 
   const { showPills, groups } = groupMenu(menu.items)
   const current = currentOrderLines(cart, menu.items)
+  const count = cartItemCount(cart)
 
   const total = cart.reduce((sum, line) => {
     const item = menu.items.find((i) => i.id === line.menuItemId)
@@ -105,32 +131,36 @@ export function MenuPageClient({ slug }: { slug: string }) {
   }, 0)
 
   return (
-    <div className="pb-24">
-      <div className="p-6">
-        <h1 className="mb-4 text-xl font-semibold" dir="auto">{menu.businessName}</h1>
+    <div className="brand min-h-dvh pb-28" style={brand}>
+      {header}
 
-        {showPills && (
-          <nav aria-label="Categories" className="sticky top-0 z-10 -mx-6 mb-4 flex gap-2 overflow-x-auto bg-background px-6 py-2">
+      {showPills && (
+        <nav aria-label="Categories" className="sticky top-0 z-20 border-b border-line bg-page/95 backdrop-blur">
+          <div className="mx-auto flex max-w-2xl gap-2 overflow-x-auto px-4 py-2">
             {groups.map((group, index) => (
-              <a key={group.category} href={`#category-${index}`} className="shrink-0 rounded-full border border-black/15 px-4 py-2 text-sm dark:border-white/20" dir="auto">
+              <a key={group.category} href={`#category-${index}`} className="inline-flex min-h-12 shrink-0 items-center rounded-full border border-line bg-surface px-4 text-base font-semibold text-ink">
                 <span dir="auto">{group.category}</span>
               </a>
             ))}
-          </nav>
+          </div>
+        </nav>
+      )}
+
+      <main className="mx-auto max-w-2xl px-4 pt-4">
+        {removedNotice && (
+          <p role="status" className="mb-4 rounded-xl bg-amber-100 p-3 text-base text-amber-950 dark:bg-amber-950 dark:text-amber-100">{removedNotice}</p>
         )}
 
-        {removedNotice && (
-          <p role="status" className="mb-4 rounded bg-amber-100 p-3 text-sm text-amber-900 dark:bg-amber-950 dark:text-amber-100">{removedNotice}</p>
-        )}
+        {menu.items.length === 0 && <EmptyState title="Nothing on the menu yet">Please ask at the counter.</EmptyState>}
 
         {current.length > 0 && (
-          <section aria-label="Your current order" className="mb-6 rounded border border-black/10 p-3 dark:border-white/10">
-            <h2 className="mb-2 font-semibold">Your current order</h2>
-            <ul className="space-y-1 text-sm">
+          <section aria-label="Your current order" className="mb-6 rounded-2xl border border-line bg-surface p-4">
+            <h2 className="mb-2 text-lg font-semibold">Your current order</h2>
+            <ul className="space-y-1 text-base">
               {current.map((line) => (
                 <li key={line.menuItemId} className="flex justify-between gap-3">
-                  <span dir="auto">{line.qty}× {line.name}</span>
-                  <span>{formatPrice(line.lineCents, menu.currency)}</span>
+                  <span className="min-w-0 break-words" dir="auto">{line.qty}× {line.name}</span>
+                  <span className="shrink-0">{formatPrice(line.lineCents, menu.currency)}</span>
                 </li>
               ))}
             </ul>
@@ -138,34 +168,37 @@ export function MenuPageClient({ slug }: { slug: string }) {
         )}
 
         {groups.map((group, index) => (
-          <section key={group.category ?? 'menu'} id={`category-${index}`} className="mb-6 scroll-mt-16">
-            {group.category && <h2 className="mb-2 text-sm font-medium text-black/60 dark:text-white/60" dir="auto">{group.category}</h2>}
-            <ul className="space-y-2">
+          <section key={group.category ?? 'menu'} id={`category-${index}`} className="mb-6 scroll-mt-20">
+            {group.category && <h2 className="mb-3 text-xl font-bold text-ink" dir="auto">{group.category}</h2>}
+            <ul className="grid gap-3 sm:grid-cols-2">
               {group.items.map((item) => {
                 const qty = qtyOf(item.id)
                 return (
-                  <li key={item.id} className={`flex items-center justify-between gap-3 rounded border border-black/10 p-3 dark:border-white/10 ${item.available ? '' : 'opacity-40'}`}>
-                    <span className="min-w-0">
-                      <span className="block" dir="auto">{item.name}</span>
-                      <span className="text-sm text-black/60 dark:text-white/60">
-                        {formatPrice(item.priceCents, menu.currency)}
-                        {!item.available && ' · sold out'}
-                      </span>
-                    </span>
+                  <li
+                    key={item.id}
+                    className={`flex min-h-24 items-center justify-between gap-3 rounded-2xl border bg-surface p-4 shadow-sm ${qty > 0 ? 'border-accent ring-2 ring-accent' : 'border-line'} ${item.available ? '' : 'opacity-60'}`}
+                  >
+                    <div className="min-w-0">
+                      <p className="break-words text-lg font-semibold leading-snug" dir="auto">{item.name}</p>
+                      <p className="mt-1 flex items-center gap-2 text-base text-ink-soft">
+                        <span>{formatPrice(item.priceCents, menu.currency)}</span>
+                        {!item.available && <Badge tone="neutral">Sold out</Badge>}
+                      </p>
+                    </div>
                     {item.available && (
-                      <span className="flex shrink-0 items-center gap-2">
+                      <div className="flex shrink-0 items-center gap-2">
                         {qty > 0 && (
                           <>
-                            <button type="button" aria-label={`One less ${item.name}`} onClick={() => update(setQty(cart, item.id, qty - 1))} className="h-12 w-12 rounded-full border border-black/20 text-xl dark:border-white/20">
+                            <button type="button" aria-label={`One less ${item.name}`} onClick={() => update(setQty(cart, item.id, qty - 1))} className="h-12 w-12 rounded-full border-2 border-line text-2xl font-semibold text-ink">
                               −
                             </button>
-                            <span className="w-6 text-center font-semibold" aria-live="polite">{qty}</span>
+                            <span className="min-w-6 text-center text-xl font-bold" aria-live="polite">{qty}</span>
                           </>
                         )}
-                        <button type="button" aria-label={`One more ${item.name}`} onClick={() => update(addItem(cart, item.id, item.name))} className="h-12 w-12 rounded-full bg-foreground text-xl text-background">
+                        <button type="button" aria-label={`One more ${item.name}`} onClick={() => update(addItem(cart, item.id, item.name))} className="h-12 w-12 rounded-full bg-accent text-2xl font-semibold text-accent-fg">
                           +
                         </button>
-                      </span>
+                      </div>
                     )}
                   </li>
                 )
@@ -173,16 +206,21 @@ export function MenuPageClient({ slug }: { slug: string }) {
             </ul>
           </section>
         ))}
-      </div>
+      </main>
 
-      {cartItemCount(cart) > 0 && (
-        <Link
-          href={`/${slug}/cart`}
-          className="fixed inset-x-0 bottom-0 flex items-center justify-between bg-foreground px-6 py-4 text-background"
-        >
-          <span>{cartItemCount(cart)} item(s)</span>
-          <span>{formatPrice(total, menu.currency)} — View cart</span>
-        </Link>
+      {count > 0 && (
+        <div className="fixed inset-x-0 bottom-0 z-30 px-4 pb-[max(1rem,env(safe-area-inset-bottom))] pt-2">
+          <Link
+            href={`/${slug}/cart`}
+            data-testid="cart-bar"
+            className="mx-auto flex min-h-14 max-w-2xl items-center justify-between gap-3 rounded-2xl bg-accent px-5 text-lg font-semibold text-accent-fg shadow-lg"
+          >
+            <span>
+              {count} {count === 1 ? 'item' : 'items'} · {formatPrice(total, menu.currency)}
+            </span>
+            <span>View cart →</span>
+          </Link>
+        </div>
       )}
     </div>
   )

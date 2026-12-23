@@ -2,7 +2,7 @@ import { NextResponse } from 'next/server'
 import { prisma } from '../../../../../lib/prisma'
 
 const orderInclude = {
-  account: { select: { name: true, currency: true } },
+  account: { select: { name: true, currency: true, accentColor: true } },
   lines: { select: { nameSnapshot: true, unitPriceCents: true, qty: true, isGift: true }, orderBy: { id: 'asc' } },
 } as const
 
@@ -15,7 +15,7 @@ function serialize(order: {
   discountCents: number
   totalCents: number
   collectedAt: Date | null
-  account: { name: string; currency: string }
+  account: { name: string; currency: string; accentColor: string | null }
   lines: { nameSnapshot: string; unitPriceCents: number; qty: number; isGift: boolean }[]
 }) {
   return {
@@ -24,6 +24,7 @@ function serialize(order: {
     status: order.status,
     businessName: order.account.name,
     currency: order.account.currency,
+    accentColor: order.account.accentColor,
     lines: order.lines,
     subtotalCents: order.subtotalCents,
     giftCents: order.giftCents,

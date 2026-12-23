@@ -99,3 +99,17 @@ describe('GET /api/orders/[token]', () => {
     }
   })
 })
+
+describe('accent colour on the ticket (F2)', () => {
+  it('the ticket carries the business accent colour', async () => {
+    const { account, order } = await createTestOrder('choco')
+    try {
+      await prisma.account.update({ where: { id: account.id }, data: { accentColor: '#1e3a8a' } })
+      const response = await GET(new Request(`http://localhost/api/orders/${order.token}`), { params: Promise.resolve({ token: order.token }) })
+      expect((await response.json()).accentColor).toBe('#1e3a8a')
+    } finally {
+      await prisma.account.update({ where: { id: account.id }, data: { accentColor: null } })
+      await cleanup(order.id)
+    }
+  })
+})

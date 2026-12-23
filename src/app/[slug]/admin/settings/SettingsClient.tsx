@@ -3,6 +3,7 @@
 import { useEffect, useState } from 'react'
 import { useAdminError } from '../AdminShell'
 import { QrCode } from '../../../../components/QrCode'
+import { accentVars } from '../../../../lib/accent'
 
 type Account = {
   name: string
@@ -10,6 +11,7 @@ type Account = {
   staffDiscountPct: number
   codePrefix: string
   dayStartHour: number
+  accentColor: string | null
 }
 
 export function SettingsClient({ slug }: { slug: string }) {
@@ -147,6 +149,29 @@ export function SettingsClient({ slug }: { slug: string }) {
           </select>
           <span className="mt-1 block text-xs text-black/50 dark:text-white/50">Orders after midnight count for the day before until this hour.</span>
         </label>
+        <fieldset className="block">
+          <legend className="block text-sm text-black/60 dark:text-white/60">Accent colour on the menu, cart and ticket</legend>
+          <div className="mt-1 flex flex-wrap items-center gap-3">
+            <input
+              type="color"
+              aria-label="Accent colour"
+              value={account.accentColor ?? '#b45309'}
+              onChange={(e) => setAccount({ ...account, accentColor: e.target.value })}
+              className="h-12 w-16 cursor-pointer rounded border border-black/20 bg-transparent dark:border-white/20"
+            />
+            <span className="brand" style={accentVars(account.accentColor) as React.CSSProperties}>
+              <span data-testid="accent-preview" className="inline-flex min-h-12 items-center rounded-xl bg-accent px-4 font-semibold text-accent-fg">
+                Place order
+              </span>
+            </span>
+            {account.accentColor ? (
+              <button type="button" onClick={() => setAccount({ ...account, accentColor: null })} className="text-sm underline">
+                Use the default colour
+              </button>
+            ) : null}
+          </div>
+          <span className="mt-1 block text-xs text-black/50 dark:text-white/50">Text on it is picked automatically so it is always easy to read.</span>
+        </fieldset>
         <button type="submit" className="rounded bg-foreground px-4 py-1.5 text-sm text-background">
           Save
         </button>

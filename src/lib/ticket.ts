@@ -17,3 +17,17 @@ export function ticketUrl(
   const base = (origin || baseUrl || '').replace(/\/+$/, '')
   return `${base}/o/${token}`
 }
+
+export type TicketStep = { label: 'Ordered' | 'Paid' | 'Collected'; state: 'done' | 'current' | 'todo' }
+
+/** F3: the three steps on the customer's ticket. A cancelled order shows none. */
+export function ticketSteps(order: { status: string; collectedAt?: string | null }): TicketStep[] {
+  if (order.status === 'CANCELLED') return []
+  const paid = order.status === 'PAID'
+  const collected = paid && Boolean(order.collectedAt)
+  return [
+    { label: 'Ordered', state: 'done' },
+    { label: 'Paid', state: paid ? 'done' : 'current' },
+    { label: 'Collected', state: collected ? 'done' : paid ? 'current' : 'todo' },
+  ]
+}

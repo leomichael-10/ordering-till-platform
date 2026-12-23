@@ -20,6 +20,8 @@ model Account {
   // D1: the business day runs from this hour (Cairo time) to the same hour next day, so a night
   // past midnight stays one day. Every "today" figure uses it.
   dayStartHour     Int      @default(5)
+  // F2: the business's own colour on the customer menu, cart and ticket ('#rrggbb'); null = default.
+  accentColor      String?
   createdAt        DateTime @default(now())
 
   users     User[]

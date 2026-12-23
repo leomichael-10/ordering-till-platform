@@ -159,3 +159,33 @@ describe('PATCH /api/admin/account', () => {
     }
   })
 })
+
+describe('accent colour (F2)', () => {
+  function patch(cookie: string, body: Record<string, unknown>) {
+    return PATCH(
+      new Request('http://localhost/api/admin/account', {
+        method: 'PATCH',
+        headers: { cookie: `session=${cookie}` },
+        body: JSON.stringify({ slug: 'choco', ...body }),
+      }),
+    )
+  }
+
+  it('saves a valid colour, refuses a bad one, and clears with null', async () => {
+    const { account, cookie } = await ownerCookie('choco')
+    try {
+      const saved = await patch(cookie, { accentColor: '#0A7' })
+      expect(saved.status).toBe(200)
+      expect((await saved.json()).accentColor).toBe('#00aa77')
+
+      const bad = await patch(cookie, { accentColor: 'red; background:url(x)' })
+      expect(bad.status).toBe(400)
+      expect((await prisma.account.findUniqueOrThrow({ where: { id: account.id } })).accentColor).toBe('#00aa77')
+
+      const cleared = await patch(cookie, { accentColor: null })
+      expect((await cleared.json()).accentColor).toBeNull()
+    } finally {
+      await prisma.account.update({ where: { id: account.id }, data: { accentColor: null } })
+    }
+  })
+})
