@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { OrderPad } from '../../../components/staff/OrderPad'
 import { PrintTicket } from '../../../components/staff/PrintTicket'
 import { QrScanner } from '../../../components/staff/QrScanner'
+import { detectCamera, shouldOfferScan, WIDE_SCREEN_QUERY } from '../../../lib/qrDecoder'
 import { OfflineStatus } from '../../../components/staff/OfflineStatus'
 import { FailedOrdersPanel } from '../../../components/staff/FailedOrdersPanel'
 import { OrderEditor } from '../../../components/staff/OrderEditor'
@@ -100,12 +101,25 @@ export function TillClient({
   const [tab, setTab] = useState<'toPay' | 'toHandOver' | 'waiters' | 'done'>('toHandOver')
   const [query, setQuery] = useState('')
   const [cameraOpen, setCameraOpen] = useState(false)
+  // C3: laptops (wide screens) and devices without a camera get no Scan button, only the code box.
+  const [wideScreen, setWideScreen] = useState(false)
+  const [hasCamera, setHasCamera] = useState<boolean | null>(null)
+  const canScan = shouldOfferScan({ wide: wideScreen, hasCamera })
   const [found, setFound] = useState<StaffOrder | null>(null)
   const [lookupMessage, setLookupMessage] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const [editing, setEditing] = useState(false)
   const [lastCounterOrder, setLastCounterOrder] = useState<StaffOrder | null>(null)
   const inputRef = useRef<HTMLInputElement>(null)
+
+  useEffect(() => {
+    const media = window.matchMedia(WIDE_SCREEN_QUERY)
+    const update = () => setWideScreen(media.matches)
+    update()
+    media.addEventListener('change', update)
+    void detectCamera(navigator.mediaDevices).then(setHasCamera)
+    return () => media.removeEventListener('change', update)
+  }, [])
 
   useEffect(() => {
     setPrinterOn(window.localStorage.getItem(printerKey) === '1')
@@ -543,9 +557,9 @@ export function TillClient({
 
       <div className="grid gap-6 lg:grid-cols-3">
         <section>
-          <h2 className="mb-2 font-semibold">Scan a customer&apos;s QR</h2>
-          {!cameraOpen && (
-            <button type="button" onClick={openScanner} className="mb-3 min-h-16 w-full rounded bg-emerald-600 px-4 py-4 text-2xl font-bold text-white">
+          <h2 className="mb-2 font-semibold">{canScan ? 'Scan a customer\u2019s QR' : 'Find an order'}</h2>
+          {!cameraOpen && canScan && (
+            <button type="button" onClick={openScanner} className="mb-3 min-h-16 md:hidden w-full rounded bg-emerald-600 px-4 py-4 text-2xl font-bold text-white">
               Scan
             </button>
           )}
@@ -626,8 +640,8 @@ export function TillClient({
               <p className="mb-3 text-xl font-bold">
                 {formatPrice(found.totalCents, currency)} · {found.status === 'PAID' ? 'paid' : 'not paid yet'}
               </p>
-              {found.status === 'PAID' && found.paidAt && Date.now() - new Date(found.paidAt).getTime() < 120_000 && (
-                <button type="button" onClick={openScanner} className="mb-3 min-h-16 w-full rounded bg-emerald-600 px-4 py-4 text-2xl font-bold text-white">
+              {canScan && found.status === 'PAID' && found.paidAt && Date.now() - new Date(found.paidAt).getTime() < 120_000 && (
+                <button type="button" onClick={openScanner} className="mb-3 min-h-16 w-full rounded bg-emerald-600 px-4 py-4 text-2xl font-bold text-white md:hidden">
                   Scan next
                 </button>
               )}

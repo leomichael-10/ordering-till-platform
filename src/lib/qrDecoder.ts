@@ -35,3 +35,24 @@ export function cameraErrorMessage(error: unknown): string {
   }
   return 'The camera could not start. Type the code below.'
 }
+
+/** Width from which the till is a laptop screen: no Scan button there (C3). Matches Tailwind md. */
+export const WIDE_SCREEN_QUERY = '(min-width: 768px)'
+
+/**
+ * Whether to show the big Scan button (C3): only on phone-width screens with a camera. While the
+ * camera check is still running (null) a phone keeps the button; the code box is always there.
+ */
+export function shouldOfferScan({ wide, hasCamera }: { wide: boolean; hasCamera: boolean | null }): boolean {
+  return !wide && hasCamera !== false
+}
+
+/** Whether the device has any camera; null when the browser cannot tell. */
+export async function detectCamera(media: Pick<MediaDevices, 'enumerateDevices'> | undefined): Promise<boolean | null> {
+  if (!media?.enumerateDevices) return null
+  try {
+    return (await media.enumerateDevices()).some((d) => d.kind === 'videoinput')
+  } catch {
+    return null
+  }
+}
