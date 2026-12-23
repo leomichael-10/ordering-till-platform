@@ -3,11 +3,12 @@
 // upgrade handler, so stores never fight over conflicting `indexedDB.open` calls.
 
 export const DB_NAME = 'casheir-offline'
-export const DB_VERSION = 2
+export const DB_VERSION = 3
 export const STORES = {
   pendingOrders: 'pendingOrders',
   snapshots: 'snapshots',
   pendingCollects: 'pendingCollects',
+  pendingTillActions: 'pendingTillActions',
 } as const
 
 export function hasIndexedDb(): boolean {
@@ -27,6 +28,12 @@ function openDb(): Promise<IDBDatabase> {
       }
       if (!db.objectStoreNames.contains(STORES.pendingCollects)) {
         db.createObjectStore(STORES.pendingCollects, { keyPath: 'orderId' })
+      }
+      if (!db.objectStoreNames.contains(STORES.pendingTillActions)) {
+        // A compound key, since the same order can have both a pay and a hand-over queued
+        // at once (both done offline before either one syncs) — a plain orderId key would
+        // let the second overwrite the first.
+        db.createObjectStore(STORES.pendingTillActions, { keyPath: ['orderId', 'action'] })
       }
     }
     request.onsuccess = () => resolve(request.result)

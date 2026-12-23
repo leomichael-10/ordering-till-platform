@@ -9,17 +9,21 @@ import type { OfflineSyncStatus } from '../../lib/offline/useOfflineSync'
  * once per component.
  */
 export function OfflineStatus({ status, className = 'text-xs text-white/40' }: { status: OfflineSyncStatus; className?: string }) {
-  const { pending, offline } = status
+  const { pending, pendingCollects, pendingTillActions, offline } = status
+  // One combined count: a new order, a pickup, and a pay/hand-over (B8) are all just "something
+  // not sent yet" from this device's point of view — the queue each belongs to only matters to
+  // the code resending it.
+  const waiting = pending.length + pendingCollects.length + pendingTillActions.length
 
-  if (pending.length === 0) {
+  if (waiting === 0) {
     return <p className={className}>All saved</p>
   }
   if (offline) {
-    return <p className={className}>No internet, orders are saved on this phone</p>
+    return <p className={className}>No internet — saved on this device, will send automatically</p>
   }
   return (
     <p className={className}>
-      {pending.length} {pending.length === 1 ? 'order' : 'orders'} waiting to send
+      {waiting} {waiting === 1 ? 'thing' : 'things'} waiting to send
     </p>
   )
 }

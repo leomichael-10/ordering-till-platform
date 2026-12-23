@@ -68,6 +68,34 @@ describe('GET /api/b/[slug]/menu', () => {
     }
   })
 
+  it('exposes the account code prefix and the current event\'s staff-discount percentage, so a counter order can be printed on the device before the server confirms it (B8)', async () => {
+    const choco = await prisma.account.findUniqueOrThrow({ where: { slug: 'choco' } })
+    const currentEvent = await prisma.event.findFirstOrThrow({ where: { accountId: choco.id, isCurrent: true } })
+    await prisma.event.update({ where: { id: currentEvent.id }, data: { staffDiscountPct: 15 } })
+    try {
+      const response = await menuRequest('choco')
+      const body = await response.json()
+      expect(body.codePrefix).toBe(choco.codePrefix)
+      expect(body.staffDiscountPct).toBe(15)
+    } finally {
+      await prisma.event.update({ where: { id: currentEvent.id }, data: { staffDiscountPct: 0 } })
+    }
+  })
+
+  it('falls back to 0 for staffDiscountPct with no current event', async () => {
+    const choco = await prisma.account.findUniqueOrThrow({ where: { slug: 'choco' } })
+    const currentEvent = await prisma.event.findFirstOrThrow({ where: { accountId: choco.id, isCurrent: true } })
+    await prisma.event.update({ where: { id: currentEvent.id }, data: { isCurrent: false } })
+    try {
+      const response = await menuRequest('choco')
+      const body = await response.json()
+      expect(body.staffDiscountPct).toBe(0)
+      expect(body.codePrefix).toBe(choco.codePrefix)
+    } finally {
+      await prisma.event.update({ where: { id: currentEvent.id }, data: { isCurrent: true } })
+    }
+  })
+
   it("never returns the other account's items", async () => {
     const response = await menuRequest('morabba3-9')
     const body = await response.json()

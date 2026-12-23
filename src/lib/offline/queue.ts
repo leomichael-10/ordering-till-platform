@@ -23,6 +23,14 @@ export type QueuedStaffOrder = {
   queuedAt: string
   /** The event the device had loaded when it took this order (B5). */
   eventId?: string
+  /** The short code generated on the device itself for an immediately-paid counter order,
+   *  printed before the server has ever seen it (B8). Resent on every retry so the order the
+   *  server eventually creates keeps the same code already on the paper ticket. */
+  requestedCode?: string
+  /** This order's ticket was already printed on the device itself, from its own numbers,
+   *  before it ever reached the server (B8). Once it does reach the server, sync silently
+   *  claims the print job so no till — this one or another — ever prints a second ticket. */
+  printedLocally?: boolean
   /** The subtotal shown to staff before this order ever reached the server (B5's drift flag). */
   offlineTotalCents?: number
   /** Set when the server has definitely rejected this order (not a connectivity problem). It

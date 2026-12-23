@@ -9,6 +9,7 @@ import { SignOutButton } from '../../../components/staff/SignOutButton'
 import { formatCairoTime, formatPrice, takenByLabel, type StaffOrder } from '../../../components/staff/format'
 import { loadSnapshot, saveSnapshot } from '../../../lib/offline/snapshot'
 import { useOfflineSync } from '../../../lib/offline/useOfflineSync'
+import { removeQueuedTillAction, saveQueuedTillAction } from '../../../lib/offline/tillActionQueue'
 
 const PRINT_POLL_MS = 3000
 const LIST_POLL_MS = 5000
@@ -238,13 +239,24 @@ export function TillClient({
   async function act(path: 'hand-over' | 'hand-over/undo' | 'pay' | 'void', extra?: Record<string, unknown>) {
     if (!found || busy) return
     setBusy(true)
+    // Pay and hand-over on an order already on the server queue and retry like any other
+    // offline action (B8); voiding (and, once built, group payment) always needs a real
+    // answer from the server, so it never queues — it only ever runs while connected.
+    const queueable = path === 'pay' || path === 'hand-over'
+    const orderId = found.id
+    const version = found.version
+    if (queueable) {
+      await saveQueuedTillAction({ orderId, slug, version, action: path, queuedAt: new Date().toISOString() })
+    }
     try {
-      const response = await fetch(`/api/till/orders/${found.id}/${path}`, {
+      const response = await fetch(`/api/till/orders/${orderId}/${path}`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ slug, version: found.version, ...extra }),
+        body: JSON.stringify({ slug, version, ...extra }),
       })
       const body = await response.json()
+      // The server has answered either way — this queued copy is no longer needed.
+      if (queueable) await removeQueuedTillAction(orderId, path)
       if (response.ok) {
         setFound(body as StaffOrder)
         setLookupMessage(
@@ -262,7 +274,18 @@ export function TillClient({
       }
       loadRecent()
     } catch {
-      setLookupMessage('No connection. Nothing was changed. Try again.')
+      if (queueable) {
+        // Saved above, before the attempt — the sync loop sends it once the connection
+        // returns, even if this tab closes before then.
+        offlineSync.refresh()
+        setLookupMessage(
+          `No connection. Saved on this device — it will ${path === 'pay' ? 'charge' : 'hand over'} automatically once the connection returns.`
+        )
+      } else {
+        setLookupMessage(
+          `${path === 'void' ? 'Voiding' : 'Undoing a hand-over'} needs an internet connection. Nothing was changed. Try again once connected.`
+        )
+      }
     } finally {
       setBusy(false)
       inputRef.current?.focus()
@@ -452,6 +475,8 @@ export function TillClient({
             currency={currency}
             compact
             canGift
+            takenByName={displayName}
+            onLocalTicketReady={(order) => setPrintQueue((queue) => [...queue, order])}
             onPlaced={(order) => {
               setLastCounterOrder(order)
               loadRecent()

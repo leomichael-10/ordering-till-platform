@@ -4,6 +4,8 @@ import { useEffect, useMemo, useState } from 'react'
 import { formatPrice, type StaffOrder } from './format'
 import { removeQueuedOrder, requestPersistentStorage, saveQueuedOrder } from '../../lib/offline/queue'
 import { loadSnapshot, saveSnapshot } from '../../lib/offline/snapshot'
+import { generateDeviceCode } from '../../lib/offline/deviceCode'
+import { computeTotals } from '../../lib/totals'
 
 type MenuItem = { id: string; name: string; category: string | null; priceCents: number; available: boolean }
 
@@ -21,6 +23,8 @@ export function OrderPad({
   compact = false,
   canGift = false,
   immediatePay = true,
+  takenByName,
+  onLocalTicketReady,
 }: {
   slug: string
   currency: string
@@ -30,9 +34,17 @@ export function OrderPad({
   canGift?: boolean
   /** Counter orders (cashier/owner) are paid on the spot; a waiter's table order is sent unpaid. */
   immediatePay?: boolean
+  /** The signed-in staff member's display name, for a locally-printed ticket's "Counter: ..." line. */
+  takenByName?: string
+  /** A till laptop passes this to print a counter order's ticket on itself at once, from the
+   *  device's own numbers, with no need to wait for the server or for another till's poll
+   *  (B8). Only called for an immediatePay order, and only once per submission. */
+  onLocalTicketReady?: (order: StaffOrder) => void
 }) {
   const [items, setItems] = useState<MenuItem[]>([])
   const [eventId, setEventId] = useState<string | null>(null)
+  const [codePrefix, setCodePrefix] = useState<string | null>(null)
+  const [staffDiscountPct, setStaffDiscountPct] = useState(0)
   const [loadError, setLoadError] = useState<string | null>(null)
   const [cart, setCart] = useState<Record<string, CartLine>>({})
   const [staffDiscount, setStaffDiscount] = useState(false)
@@ -46,16 +58,32 @@ export function OrderPad({
     try {
       const response = await fetch(`/api/b/${slug}/menu`)
       if (!response.ok) throw new Error()
-      const body = (await response.json()) as { items: MenuItem[]; eventId: string | null }
+      const body = (await response.json()) as {
+        items: MenuItem[]
+        eventId: string | null
+        codePrefix: string
+        staffDiscountPct: number
+      }
       setItems(body.items)
       setEventId(body.eventId)
+      setCodePrefix(body.codePrefix)
+      setStaffDiscountPct(body.staffDiscountPct)
       setLoadError(null)
-      await saveSnapshot(snapshotKey, { items: body.items, eventId: body.eventId })
+      await saveSnapshot(snapshotKey, {
+        items: body.items, eventId: body.eventId, codePrefix: body.codePrefix, staffDiscountPct: body.staffDiscountPct,
+      })
     } catch {
-      const snapshot = await loadSnapshot<{ items: MenuItem[]; eventId: string | null }>(snapshotKey)
+      const snapshot = await loadSnapshot<{
+        items: MenuItem[]
+        eventId: string | null
+        codePrefix: string
+        staffDiscountPct: number
+      }>(snapshotKey)
       if (snapshot) {
         setItems(snapshot.data.items)
         setEventId(snapshot.data.eventId)
+        setCodePrefix(snapshot.data.codePrefix)
+        setStaffDiscountPct(snapshot.data.staffDiscountPct)
         setLoadError(`Offline — showing the menu saved at ${new Date(snapshot.savedAt).toLocaleTimeString()}.`)
       } else {
         setLoadError('Could not load the menu. Check the connection.')
@@ -114,10 +142,49 @@ export function OrderPad({
       const item = items.find((i) => i.id === line.menuItemId)
       return { ...line, nameSnapshot: item?.name ?? '', unitPriceCents: item?.priceCents ?? 0 }
     })
+
+    // A counter order prints on this laptop at once, from the device's own numbers, with no
+    // need to wait for the server or another till's poll — online or off (B8).
+    const printingLocally = immediatePay && Boolean(onLocalTicketReady) && codePrefix !== null
+    const requestedCode = printingLocally ? `${codePrefix}-${generateDeviceCode()}` : undefined
+    if (printingLocally && requestedCode) {
+      const totals = computeTotals(
+        lines.map((line) => ({ unitPriceCents: items.find((i) => i.id === line.menuItemId)?.priceCents ?? 0, qty: line.qty, isGift: line.isGift })),
+        staffDiscount,
+        staffDiscountPct
+      )
+      onLocalTicketReady?.({
+        id: `local-${idempotencyKey}`,
+        token: '',
+        code: requestedCode,
+        status: 'PAID',
+        version: 0,
+        staffDiscount,
+        subtotalCents: totals.subtotalCents,
+        giftCents: totals.giftCents,
+        discountCents: totals.discountCents,
+        totalCents: totals.totalCents,
+        offlineTotalCents: null,
+        arrivedLate: false,
+        note: null,
+        lines: linesWithNames.map((l) => ({ nameSnapshot: l.nameSnapshot, unitPriceCents: l.unitPriceCents, qty: l.qty, isGift: l.isGift })),
+        takenBy: takenByName ? { name: takenByName, role: 'CASHIER' } : null,
+        placedAt: takenAt,
+        paidAt: takenAt,
+        printedAt: null,
+        collectedAt: null,
+        collectedBy: null,
+        cancelledAt: null,
+        cancelledBy: null,
+        cancelReason: null,
+      })
+    }
+
     // Saved on the device before anything is sent, so a dropped connection never loses it.
     await saveQueuedOrder({
       idempotencyKey, slug, lines: linesWithNames, staffDiscount, queuedAt: takenAt,
       eventId: eventId ?? undefined, offlineTotalCents: subtotal,
+      ...(requestedCode ? { requestedCode, printedLocally: true } : {}),
     })
     try {
       const response = await fetch('/api/staff/orders', {
@@ -126,6 +193,7 @@ export function OrderPad({
         body: JSON.stringify({
           slug, idempotencyKey, lines, staffDiscount, takenAt,
           ...(eventId ? { eventId } : {}), offlineTotalCents: subtotal,
+          ...(requestedCode ? { requestedCode } : {}),
         }),
       })
       const body = await response.json()
@@ -135,14 +203,29 @@ export function OrderPad({
         setStaffDiscount(false)
         setIdempotencyKey(crypto.randomUUID())
         onPlaced(body as StaffOrder)
+        if (requestedCode) {
+          // Already printed above, from this device's own numbers — silently claim the print
+          // job so the normal auto-print queue (this laptop or another) never prints it again.
+          fetch(`/api/till/orders/${body.id}/printed`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ slug }),
+          }).catch(() => {})
+        }
       } else {
         setError(body.error ?? 'Could not place the order')
         if (response.status === 409) loadMenu()
       }
     } catch {
       // The request never reached the server: leave it queued. Part B3's sync engine sends
-      // it automatically once the connection returns — it is not lost.
-      setError('No connection. The order is saved on this phone and will send automatically.')
+      // it automatically once the connection returns — it is not lost. If this was a counter
+      // order, it already printed above regardless (B8), and sync will silently claim the
+      // print job once it does sync, so it is never printed a second time.
+      setError(
+        requestedCode
+          ? 'No connection. Printed on this laptop; it will send automatically.'
+          : 'No connection. The order is saved on this phone and will send automatically.'
+      )
     } finally {
       setSubmitting(false)
     }

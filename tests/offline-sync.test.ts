@@ -2,13 +2,30 @@ import 'fake-indexeddb/auto'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { listQueuedOrders, markQueuedOrderPickedUp, removeQueuedOrder, saveQueuedOrder, type QueuedStaffOrder } from '../src/lib/offline/queue'
 import { listQueuedCollects, removeQueuedCollect, saveQueuedCollect, type QueuedCollect } from '../src/lib/offline/collectQueue'
-import { sendQueuedCollects, sendQueuedOrders } from '../src/lib/offline/sync'
+import {
+  listQueuedTillActions,
+  removeQueuedTillAction,
+  saveQueuedTillAction,
+  type QueuedTillAction,
+} from '../src/lib/offline/tillActionQueue'
+import { sendQueuedCollects, sendQueuedOrders, sendQueuedTillActions } from '../src/lib/offline/sync'
 
 function collect(overrides: Partial<QueuedCollect> = {}): QueuedCollect {
   return {
     orderId: crypto.randomUUID(),
     slug: 'choco',
     version: 1,
+    queuedAt: new Date().toISOString(),
+    ...overrides,
+  }
+}
+
+function tillAction(overrides: Partial<QueuedTillAction> = {}): QueuedTillAction {
+  return {
+    orderId: crypto.randomUUID(),
+    slug: 'choco',
+    version: 1,
+    action: 'pay',
     queuedAt: new Date().toISOString(),
     ...overrides,
   }
@@ -159,6 +176,40 @@ describe('sendQueuedOrders', () => {
     expect(await listQueuedOrders()).toHaveLength(1)
   })
 
+  it("resends the device's own requested code (B8), never a freshly generated one", async () => {
+    const a = order({ requestedCode: 'CH-Q1Q1' })
+    await saveQueuedOrder(a)
+    let sentBody: Record<string, unknown> = {}
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (_url: string, init: { body: string }) => {
+        sentBody = JSON.parse(init.body)
+        return jsonResponse(201, { id: 'x' })
+      })
+    )
+
+    await sendQueuedOrders()
+
+    expect(sentBody.requestedCode).toBe('CH-Q1Q1')
+  })
+
+  it('silently claims the print job once a queued order already printed locally sends successfully (B8), without touching the collect queue', async () => {
+    const a = order({ printedLocally: true })
+    await saveQueuedOrder(a)
+    const fetchMock = vi.fn(async (url: string) =>
+      url === '/api/staff/orders' ? jsonResponse(201, { id: 'order-456', version: 1 }) : jsonResponse(200, { print: false })
+    )
+    vi.stubGlobal('fetch', fetchMock)
+
+    await sendQueuedOrders()
+
+    expect(fetchMock).toHaveBeenCalledWith(
+      '/api/till/orders/order-456/printed',
+      expect.objectContaining({ method: 'POST' })
+    )
+    expect(await listQueuedCollects()).toHaveLength(0)
+  })
+
   it('queues the matching collect action once a queued order marked picked up offline sends successfully (B6)', async () => {
     const a = order()
     await saveQueuedOrder(a)
@@ -253,5 +304,89 @@ describe('sendQueuedCollects', () => {
 
     expect(result).toEqual({ sent: [], failed: [a.orderId], networkDown: false })
     expect(await listQueuedCollects()).toHaveLength(0)
+  })
+})
+
+describe('sendQueuedTillActions', () => {
+  beforeEach(async () => {
+    for (const a of await listQueuedTillActions()) await removeQueuedTillAction(a.orderId, a.action)
+  })
+
+  afterEach(() => {
+    vi.unstubAllGlobals()
+  })
+
+  it('sends every queued till action to its own endpoint and removes each once the server confirms it (200)', async () => {
+    const pay = tillAction({ action: 'pay', queuedAt: '2026-12-23T10:00:00.000Z' })
+    const handOver = tillAction({ action: 'hand-over', queuedAt: '2026-12-23T10:00:01.000Z' })
+    await saveQueuedTillAction(pay)
+    await saveQueuedTillAction(handOver)
+    const urls: string[] = []
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string) => {
+        urls.push(url)
+        return jsonResponse(200, { id: 'x' })
+      })
+    )
+
+    const result = await sendQueuedTillActions()
+
+    expect(result).toEqual({ sent: [pay.orderId, handOver.orderId], failed: [], networkDown: false })
+    expect(urls).toEqual([
+      `/api/till/orders/${pay.orderId}/pay`,
+      `/api/till/orders/${handOver.orderId}/hand-over`,
+    ])
+    expect(await listQueuedTillActions()).toHaveLength(0)
+  })
+
+  it('sends oldest first', async () => {
+    const newest = tillAction({ queuedAt: '2026-12-23T10:00:05.000Z' })
+    const oldest = tillAction({ queuedAt: '2026-12-23T10:00:00.000Z' })
+    await saveQueuedTillAction(newest)
+    await saveQueuedTillAction(oldest)
+    const sentOrder: string[] = []
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string) => {
+        sentOrder.push(url.split('/').slice(-2, -1)[0])
+        return jsonResponse(200, { id: 'x' })
+      })
+    )
+
+    await sendQueuedTillActions()
+
+    expect(sentOrder).toEqual([oldest.orderId, newest.orderId])
+  })
+
+  it('stops the pass and reports networkDown when a request never reaches the server, leaving it and later ones queued', async () => {
+    const a = tillAction({ queuedAt: '2026-12-23T10:00:00.000Z' })
+    const b = tillAction({ queuedAt: '2026-12-23T10:00:01.000Z' })
+    await saveQueuedTillAction(a)
+    await saveQueuedTillAction(b)
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => {
+        throw new TypeError('Failed to fetch')
+      })
+    )
+
+    const result = await sendQueuedTillActions()
+
+    expect(result.networkDown).toBe(true)
+    expect(result.sent).toEqual([])
+    const stillQueued = await listQueuedTillActions()
+    expect(stillQueued.map((x) => x.orderId).sort()).toEqual([a.orderId, b.orderId].sort())
+  })
+
+  it('removes a queued till action on any definite rejection — nothing more retrying can do', async () => {
+    const a = tillAction({ action: 'hand-over' })
+    await saveQueuedTillAction(a)
+    vi.stubGlobal('fetch', vi.fn(async () => jsonResponse(409, { error: 'This order has already been handed over' })))
+
+    const result = await sendQueuedTillActions()
+
+    expect(result).toEqual({ sent: [], failed: [a.orderId], networkDown: false })
+    expect(await listQueuedTillActions()).toHaveLength(0)
   })
 })

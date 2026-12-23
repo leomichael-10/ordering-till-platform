@@ -4,13 +4,17 @@ import { useEffect, useRef, useState } from 'react'
 import { backoffDelayMs } from './backoff'
 import { listQueuedOrders, type QueuedStaffOrder } from './queue'
 import { listQueuedCollects, type QueuedCollect } from './collectQueue'
-import { sendQueuedCollects, sendQueuedOrders } from './sync'
+import { listQueuedTillActions, type QueuedTillAction } from './tillActionQueue'
+import { sendQueuedCollects, sendQueuedOrders, sendQueuedTillActions } from './sync'
 
 export type OfflineSyncStatus = {
   pending: QueuedStaffOrder[]
   /** Pickup actions (B6) waiting to reach the server — a waiter's own order, marked picked up
    *  on their phone, not yet confirmed. */
   pendingCollects: QueuedCollect[]
+  /** Pay/hand-over actions (B8) on an order already on the server, taken at the till while
+   *  offline, not yet confirmed. */
+  pendingTillActions: QueuedTillAction[]
   /** True once an attempt has actually failed to reach the server (not just that something is queued). */
   offline: boolean
   /** Re-reads the queues immediately and tries a send right away, instead of waiting for the
@@ -27,6 +31,7 @@ export type OfflineSyncStatus = {
 export function useOfflineSync(): OfflineSyncStatus {
   const [pending, setPending] = useState<QueuedStaffOrder[]>([])
   const [pendingCollects, setPendingCollects] = useState<QueuedCollect[]>([])
+  const [pendingTillActions, setPendingTillActions] = useState<QueuedTillAction[]>([])
   const [offline, setOffline] = useState(false)
   const runSyncRef = useRef<() => void>(() => {})
 
@@ -37,10 +42,15 @@ export function useOfflineSync(): OfflineSyncStatus {
     let running = false
 
     async function refreshPending() {
-      const [orders, collects] = await Promise.all([listQueuedOrders(), listQueuedCollects()])
+      const [orders, collects, tillActions] = await Promise.all([
+        listQueuedOrders(),
+        listQueuedCollects(),
+        listQueuedTillActions(),
+      ])
       if (!cancelled) {
         setPending(orders)
         setPendingCollects(collects)
+        setPendingTillActions(tillActions)
       }
     }
 
@@ -55,7 +65,9 @@ export function useOfflineSync(): OfflineSyncStatus {
       try {
         const orderResult = await sendQueuedOrders()
         const collectResult = await sendQueuedCollects()
-        const networkDown = (!orderResult.skipped && orderResult.networkDown) || collectResult.networkDown
+        const tillActionResult = await sendQueuedTillActions()
+        const networkDown =
+          (!orderResult.skipped && orderResult.networkDown) || collectResult.networkDown || tillActionResult.networkDown
         if (!orderResult.skipped) {
           consecutiveFailures = networkDown ? consecutiveFailures + 1 : 0
           if (!cancelled) setOffline(networkDown)
@@ -87,5 +99,5 @@ export function useOfflineSync(): OfflineSyncStatus {
     }
   }, [])
 
-  return { pending, pendingCollects, offline, refresh: () => runSyncRef.current() }
+  return { pending, pendingCollects, pendingTillActions, offline, refresh: () => runSyncRef.current() }
 }

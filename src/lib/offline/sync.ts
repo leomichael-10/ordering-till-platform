@@ -5,6 +5,7 @@
 
 import { listQueuedOrders, markQueuedOrderFailed, removeQueuedOrder } from './queue'
 import { listQueuedCollects, removeQueuedCollect, saveQueuedCollect } from './collectQueue'
+import { listQueuedTillActions, removeQueuedTillAction } from './tillActionQueue'
 
 export type SyncOutcome = {
   sent: string[]
@@ -51,6 +52,9 @@ async function runSendLoop(): Promise<SyncOutcome> {
           takenAt: order.queuedAt,
           ...(order.eventId ? { eventId: order.eventId } : {}),
           ...(order.offlineTotalCents !== undefined ? { offlineTotalCents: order.offlineTotalCents } : {}),
+          // The device's own code, already on a ticket it may have printed itself (B8) — kept
+          // across every retry so the order the server creates matches that paper ticket.
+          ...(order.requestedCode ? { requestedCode: order.requestedCode } : {}),
         }),
       })
     } catch {
@@ -62,18 +66,35 @@ async function runSendLoop(): Promise<SyncOutcome> {
     if (response.ok) {
       await removeQueuedOrder(order.idempotencyKey)
       sent.push(order.idempotencyKey)
-      if (order.pickedUpOffline) {
-        // The waiter already showed their phone to the counter and marked this picked up
-        // before it ever reached the server (B6) — now that it has a real order id, queue
-        // the matching collect action so that pickup is never lost.
+      if (order.pickedUpOffline || order.printedLocally) {
         const created: { id?: unknown; version?: unknown } = await response.json().catch(() => ({}))
-        if (typeof created.id === 'string' && typeof created.version === 'number') {
-          await saveQueuedCollect({
-            orderId: created.id,
-            slug: order.slug,
-            version: created.version,
-            queuedAt: new Date().toISOString(),
-          })
+        if (typeof created.id === 'string') {
+          if (order.pickedUpOffline && typeof created.version === 'number') {
+            // The waiter already showed their phone to the counter and marked this picked up
+            // before it ever reached the server (B6) — now that it has a real order id, queue
+            // the matching collect action so that pickup is never lost.
+            await saveQueuedCollect({
+              orderId: created.id,
+              slug: order.slug,
+              version: created.version,
+              queuedAt: new Date().toISOString(),
+            })
+          }
+          if (order.printedLocally) {
+            // Already printed on the device itself, from its own numbers (B8) — silently
+            // claim the print job so no till ever prints a second ticket for it. A failure
+            // here is not retried: the order itself has already synced successfully, and the
+            // worst case is a rare duplicate ticket from the normal auto-print queue.
+            try {
+              await fetch(`/api/till/orders/${created.id}/printed`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ slug: order.slug }),
+              })
+            } catch {
+              // See above: not retried.
+            }
+          }
         }
       }
       continue
@@ -132,6 +153,46 @@ export async function sendQueuedCollects(): Promise<CollectSyncOutcome> {
     // spoken and there is nothing more retrying can do, so this is removed either way.
     await removeQueuedCollect(collect.orderId)
     failed.push(collect.orderId)
+  }
+
+  return { sent, failed, networkDown: false }
+}
+
+export type TillActionSyncOutcome = { sent: string[]; failed: string[]; networkDown: boolean }
+
+/**
+ * Drains the pending-till-action queue (B8): a cashier paying or handing over an order already
+ * on the server, resent until the server confirms it. Same shape as sendQueuedCollects, and for
+ * the same reason skips the cross-tab lock — a duplicate pay or hand-over attempt is harmless
+ * (the version/collectedAt check just turns it into a 409 the server has already answered).
+ */
+export async function sendQueuedTillActions(): Promise<TillActionSyncOutcome> {
+  const pending = await listQueuedTillActions()
+  const sent: string[] = []
+  const failed: string[] = []
+
+  for (const action of pending) {
+    let response: Response
+    try {
+      response = await fetch(`/api/till/orders/${action.orderId}/${action.action}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ slug: action.slug, version: action.version }),
+      })
+    } catch {
+      return { sent, failed, networkDown: true }
+    }
+
+    if (response.ok) {
+      await removeQueuedTillAction(action.orderId, action.action)
+      sent.push(action.orderId)
+      continue
+    }
+
+    // Whatever the rejection (already paid, already handed over, the order changed): the server
+    // has spoken and there is nothing more retrying can do, so this is removed either way.
+    await removeQueuedTillAction(action.orderId, action.action)
+    failed.push(action.orderId)
   }
 
   return { sent, failed, networkDown: false }
