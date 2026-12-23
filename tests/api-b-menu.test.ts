@@ -41,9 +41,18 @@ describe('GET /api/b/[slug]/menu', () => {
       const body = await response.json()
       expect(body.orderingOpen).toBe(false)
       expect(body.items).toEqual([])
+      expect(body.eventId).toBeNull()
     } finally {
       await prisma.event.update({ where: { id: currentEvent.id }, data: { isCurrent: true } })
     }
+  })
+
+  it('exposes the current event id, so a device taking an order offline can keep it on the order later (B5)', async () => {
+    const choco = await prisma.account.findUniqueOrThrow({ where: { slug: 'choco' } })
+    const currentEvent = await prisma.event.findFirstOrThrow({ where: { accountId: choco.id, isCurrent: true } })
+    const response = await menuRequest('choco')
+    const body = await response.json()
+    expect(body.eventId).toBe(currentEvent.id)
   })
 
   it('reflects orderingOpen from the current event', async () => {

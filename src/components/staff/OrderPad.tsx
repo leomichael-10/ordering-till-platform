@@ -32,6 +32,7 @@ export function OrderPad({
   immediatePay?: boolean
 }) {
   const [items, setItems] = useState<MenuItem[]>([])
+  const [eventId, setEventId] = useState<string | null>(null)
   const [loadError, setLoadError] = useState<string | null>(null)
   const [cart, setCart] = useState<Record<string, CartLine>>({})
   const [staffDiscount, setStaffDiscount] = useState(false)
@@ -45,14 +46,16 @@ export function OrderPad({
     try {
       const response = await fetch(`/api/b/${slug}/menu`)
       if (!response.ok) throw new Error()
-      const body = (await response.json()) as { items: MenuItem[] }
+      const body = (await response.json()) as { items: MenuItem[]; eventId: string | null }
       setItems(body.items)
+      setEventId(body.eventId)
       setLoadError(null)
-      await saveSnapshot(snapshotKey, body.items)
+      await saveSnapshot(snapshotKey, { items: body.items, eventId: body.eventId })
     } catch {
-      const snapshot = await loadSnapshot<MenuItem[]>(snapshotKey)
+      const snapshot = await loadSnapshot<{ items: MenuItem[]; eventId: string | null }>(snapshotKey)
       if (snapshot) {
-        setItems(snapshot.data)
+        setItems(snapshot.data.items)
+        setEventId(snapshot.data.eventId)
         setLoadError(`Offline — showing the menu saved at ${new Date(snapshot.savedAt).toLocaleTimeString()}.`)
       } else {
         setLoadError('Could not load the menu. Check the connection.')
@@ -104,13 +107,20 @@ export function OrderPad({
     if (lines.length === 0 || submitting) return
     setSubmitting(true)
     setError(null)
+    const takenAt = new Date().toISOString()
     // Saved on the device before anything is sent, so a dropped connection never loses it.
-    await saveQueuedOrder({ idempotencyKey, slug, lines, staffDiscount, queuedAt: new Date().toISOString() })
+    await saveQueuedOrder({
+      idempotencyKey, slug, lines, staffDiscount, queuedAt: takenAt,
+      eventId: eventId ?? undefined, offlineTotalCents: subtotal,
+    })
     try {
       const response = await fetch('/api/staff/orders', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ slug, idempotencyKey, lines, staffDiscount }),
+        body: JSON.stringify({
+          slug, idempotencyKey, lines, staffDiscount, takenAt,
+          ...(eventId ? { eventId } : {}), offlineTotalCents: subtotal,
+        }),
       })
       const body = await response.json()
       await removeQueuedOrder(idempotencyKey)

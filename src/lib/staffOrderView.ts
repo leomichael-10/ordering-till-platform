@@ -22,6 +22,10 @@ export function serializeStaffOrder(order: StaffOrderRow) {
     giftCents: order.giftCents,
     discountCents: order.discountCents,
     totalCents: order.totalCents,
+    // The subtotal shown to staff before this order ever reached the server, if it sat
+    // offline for a while — null for an order that never did. Compare against totalCents to
+    // flag a price or availability drift (B5); never used for money.
+    offlineTotalCents: order.offlineTotalCents,
     note: order.note,
     lines: order.lines,
     // null createdBy means the customer ordered on their own phone.

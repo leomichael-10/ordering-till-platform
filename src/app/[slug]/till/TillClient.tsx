@@ -294,6 +294,12 @@ export function TillClient({
                   Cancelled{found.cancelReason ? ` — ${found.cancelReason}` : ''}
                 </p>
               )}
+              {found.offlineTotalCents !== null && found.offlineTotalCents !== found.totalCents && (
+                <p className="mt-2 rounded bg-amber-500/20 p-2 text-sm text-amber-200">
+                  This order sat offline: staff saw {formatPrice(found.offlineTotalCents, currency)}, but it is now{' '}
+                  {formatPrice(found.totalCents, currency)} (a price or availability change while it was offline).
+                </p>
+              )}
               <ul className="my-3 space-y-1 text-lg">
                 {found.lines.map((line, i) => (
                   <li key={i}>

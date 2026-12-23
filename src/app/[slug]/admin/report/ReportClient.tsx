@@ -28,6 +28,7 @@ type Report = {
     selfServiceOrders: number
     selfServiceSalesCents: number
     waitingForHandOver: number
+    flaggedOrders: number
     staff: StaffRow[]
   }
 }
@@ -80,10 +81,11 @@ export function ReportClient({ slug, currency }: { slug: string; currency: strin
             {period === 'today' ? report.day : report.currentEvent ? report.currentEvent.name : 'No current event'}
           </p>
 
-          <div className="mb-6 grid grid-cols-3 gap-3">
+          <div className="mb-6 grid grid-cols-2 gap-3 sm:grid-cols-4">
             <Stat label="Sales" value={formatPrice(report.stats.salesCents, currency)} />
             <Stat label="Paid orders" value={String(report.stats.ordersPaid)} />
             <Stat label="Not handed over" value={String(report.stats.waitingForHandOver)} />
+            <Stat label="Flagged (offline drift)" value={String(report.stats.flaggedOrders)} />
           </div>
 
           <table className="w-full border-collapse text-sm">

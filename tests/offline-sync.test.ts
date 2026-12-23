@@ -41,6 +41,26 @@ describe('sendQueuedOrders', () => {
     expect(await listQueuedOrders()).toHaveLength(0)
   })
 
+  it('resends the original take time, event and shown total (B5), never a freshly generated one', async () => {
+    const queuedAt = '2026-12-23T04:00:00.000Z'
+    const a = order({ queuedAt, eventId: 'event-1', offlineTotalCents: 750 })
+    await saveQueuedOrder(a)
+    let sentBody: Record<string, unknown> = {}
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (_url: string, init: { body: string }) => {
+        sentBody = JSON.parse(init.body)
+        return jsonResponse(201, { id: 'x' })
+      })
+    )
+
+    await sendQueuedOrders()
+
+    expect(sentBody.takenAt).toBe(queuedAt)
+    expect(sentBody.eventId).toBe('event-1')
+    expect(sentBody.offlineTotalCents).toBe(750)
+  })
+
   it('sends oldest first', async () => {
     const newest = order({ queuedAt: '2026-12-23T10:00:05.000Z' })
     const oldest = order({ queuedAt: '2026-12-23T10:00:00.000Z' })

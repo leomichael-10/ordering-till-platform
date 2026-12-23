@@ -23,6 +23,9 @@ export async function GET(_request: Request, { params }: { params: Promise<{ slu
     businessName: account.name,
     currency: account.currency,
     orderingOpen: currentEvent?.orderingOpen ?? false,
+    // Kept by a device taking an order offline, so the order it eventually sends stays on
+    // the event it was actually taken under, even if a different one is current by then (B5).
+    eventId: currentEvent?.id ?? null,
     items,
   })
 }

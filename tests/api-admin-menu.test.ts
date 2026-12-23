@@ -206,22 +206,27 @@ describe('PATCH /api/admin/menu/[id]', () => {
 })
 
 describe('DELETE /api/admin/menu/[id]', () => {
-  it('hard-deletes an item with no order history', async () => {
+  it('archives (available:false, archived:true) an item with no order history, never hard-deleting it', async () => {
     const { account, cookie } = await ownerCookie('choco')
     const item = await prisma.menuItem.create({
       data: { accountId: account.id, name: 'Disposable Item', priceCents: 100 },
     })
 
-    const response = await DELETE(
-      withCookie(`http://localhost/api/admin/menu/${item.id}?slug=choco`, cookie, { method: 'DELETE' }),
-      { params: Promise.resolve({ id: item.id }) }
-    )
-    expect(response.status).toBe(204)
-    const gone = await prisma.menuItem.findUnique({ where: { id: item.id } })
-    expect(gone).toBeNull()
+    try {
+      const response = await DELETE(
+        withCookie(`http://localhost/api/admin/menu/${item.id}?slug=choco`, cookie, { method: 'DELETE' }),
+        { params: Promise.resolve({ id: item.id }) }
+      )
+      expect(response.status).toBe(204)
+      const stillThere = await prisma.menuItem.findUniqueOrThrow({ where: { id: item.id } })
+      expect(stillThere.available).toBe(false)
+      expect(stillThere.archived).toBe(true)
+    } finally {
+      await prisma.menuItem.delete({ where: { id: item.id } })
+    }
   })
 
-  it('soft-deletes (available:false, archived:true) an item that has order lines', async () => {
+  it('archives (available:false, archived:true) an item that has order lines', async () => {
     const { account, cookie } = await ownerCookie('choco')
     const item = await prisma.menuItem.create({
       data: { accountId: account.id, name: 'Historical Item', priceCents: 100 },

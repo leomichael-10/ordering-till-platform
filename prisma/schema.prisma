@@ -106,55 +106,60 @@ enum OrderStatus {
 }
 
 model Order {
-  id             String      @id @default(cuid())
-  accountId      String
-  eventId        String
-  token          String      @unique
-  code           String
+  id                String      @id @default(cuid())
+  accountId         String
+  eventId           String
+  token             String      @unique
+  code              String
   // The code the device asked for when it created this order offline, kept even if the
   // server had to issue a different `code` because that one was already taken. A lookup by
   // code checks both columns, so the code the waiter/customer was shown stays findable.
-  requestedCode  String?
+  requestedCode     String?
   // A hash of the submitted cart (lines + staffDiscount), so a repeated idempotencyKey with
   // different content is told apart from a genuine retry. Null on rows from before this
   // column existed; those are never new enough to collide with a fresh submission.
-  contentHash    String?
-  status         OrderStatus @default(PLACED)
-  version        Int         @default(0)
-  idempotencyKey String      @unique
-  staffDiscount  Boolean     @default(false)
-  discountPct    Int         @default(0)
-  subtotalCents  Int         @default(0)
-  giftCents      Int         @default(0)
-  discountCents  Int         @default(0)
-  totalCents     Int         @default(0)
-  note           String?
-  claimedById    String?
-  paidById       String?
-  cancelledById  String?
+  contentHash       String?
+  status            OrderStatus @default(PLACED)
+  version           Int         @default(0)
+  idempotencyKey    String      @unique
+  staffDiscount     Boolean     @default(false)
+  discountPct       Int         @default(0)
+  subtotalCents     Int         @default(0)
+  giftCents         Int         @default(0)
+  discountCents     Int         @default(0)
+  totalCents        Int         @default(0)
+  // The subtotal the device showed the staff member before it ever reached the server — never
+  // used for money (the server always recomputes `totalCents` from the current menu), kept
+  // only so a mismatch against `totalCents` can be flagged as price or availability drift on an
+  // order that sat offline for a while. Null for an order that was never queued offline.
+  offlineTotalCents Int?
+  note              String?
+  claimedById       String?
+  paidById          String?
+  cancelledById     String?
   // Set by staff when voiding an order; left null for the lazy 30-minute auto-cancel of an
   // uncollected self-order, which has no staff member and no reason to record.
-  cancelReason   String?
+  cancelReason      String?
   // Set when an already-printed order changes in a way the printed ticket no longer reflects
   // (voided after printing; later, edited after printing). The till's print queue treats a
   // non-null value as a fresh, one-shot print job alongside the normal "first print" one;
   // claiming it (same printed-claim mechanism) clears it back to null.
-  reprintReason  String?
+  reprintReason     String?
   // The staff member who rang the order up (a waiter at a table or a cashier at the counter).
   // Null means the customer placed it themselves on /[slug]. Per-staff sales, and any future
   // daily target, are counted on this column.
-  createdById    String?
-  collectedById  String?
-  placedAt       DateTime    @default(now())
-  claimedAt      DateTime?
-  paidAt         DateTime?
-  cancelledAt    DateTime?
+  createdById       String?
+  collectedById     String?
+  placedAt          DateTime    @default(now())
+  claimedAt         DateTime?
+  paidAt            DateTime?
+  cancelledAt       DateTime?
   // Set once, atomically, by the till device that printed the ticket, so two open tills
   // never print the same order twice.
-  printedAt      DateTime?
+  printedAt         DateTime?
   // Set when the cashier scans the QR and hands the drinks over.
-  collectedAt    DateTime?
-  updatedAt      DateTime    @updatedAt
+  collectedAt       DateTime?
+  updatedAt         DateTime    @updatedAt
 
   account     Account     @relation(fields: [accountId], references: [id], onDelete: Cascade)
   event       Event       @relation(fields: [eventId], references: [id], onDelete: Cascade)
@@ -176,13 +181,13 @@ model Order {
 // the per-business staff logins. Signs in at /admin with its own cookie; it can only read the
 // businesses it is linked to through PlatformAdminAccount.
 model PlatformAdmin {
-  id           String   @id @default(cuid())
-  username     String   @unique
+  id           String    @id @default(cuid())
+  username     String    @unique
   passwordHash String
   displayName  String
-  active       Boolean  @default(true)
+  active       Boolean   @default(true)
   lastLoginAt  DateTime?
-  createdAt    DateTime @default(now())
+  createdAt    DateTime  @default(now())
 
   accounts PlatformAdminAccount[]
 }

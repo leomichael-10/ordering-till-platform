@@ -6,6 +6,14 @@ import { generateOrderToken, generateCodeSuffix } from './orderIdentity'
 
 export type CartLine = { menuItemId: string; qty: number; isGift?: boolean }
 
+/** Below this, an order counts as taken live, not recovered from an offline queue; at or past
+ *  it, B5's leniency applies: never refuse for availability or price drift, just flag it. */
+export const LATE_ARRIVAL_THRESHOLD_MS = 2 * 60 * 1000
+/** How far a device's `takenAt` may stray from the server's own clock before it is refused
+ *  outright (400), rather than trusted to place the order in the right event or day. */
+export const MAX_TAKEN_AT_PAST_MS = 24 * 60 * 60 * 1000
+export const MAX_TAKEN_AT_FUTURE_MS = 5 * 60 * 1000
+
 export function isValidCartLine(line: unknown): line is CartLine {
   return (
     typeof line === 'object' && line !== null &&
@@ -26,13 +34,22 @@ export type ResolvedLine = { line: CartLine; item: { id: string; name: string; p
 /** Checks every line against the account's live menu. Never trusts a price from the client. */
 export async function resolveCartLines(
   accountId: string,
-  lines: CartLine[]
+  lines: CartLine[],
+  options: {
+    /** An order that sat offline for a while is saved anyway even if a line has since gone
+     *  archived or unavailable, at the item's current price (B5) — but an item that does not
+     *  belong to this account at all is still refused, leniency or not. */
+    allowUnavailable?: boolean
+  } = {}
 ): Promise<{ ok: true; lines: ResolvedLine[] } | { ok: false; menuItemId: string; name?: string }> {
   const resolved: ResolvedLine[] = []
   for (const line of lines) {
     const item = await prisma.menuItem.findFirst({ where: { id: line.menuItemId, accountId } })
-    if (!item || item.archived || !item.available) {
-      return { ok: false, menuItemId: line.menuItemId, ...(item ? { name: item.name } : {}) }
+    if (!item) {
+      return { ok: false, menuItemId: line.menuItemId }
+    }
+    if (!options.allowUnavailable && (item.archived || !item.available)) {
+      return { ok: false, menuItemId: line.menuItemId, name: item.name }
     }
     resolved.push({ line, item })
   }
@@ -46,6 +63,11 @@ export type PlaceOrderInput = {
   lines: ResolvedLine[]
   /** The code the device showed before contacting the server (offline-first creation). */
   requestedCode?: string
+  /** When the order was actually taken on the device, if it sat in an offline queue before
+   *  reaching the server — used as `placedAt` instead of the moment the request is processed. */
+  takenAt?: Date
+  /** The subtotal the device showed before it ever reached the server (B5's drift flag). */
+  offlineTotalCents?: number
   /**
    * Set for an order a waiter or cashier rings up, stamped with who created it. A counter
    * order (cashier or owner, cash already in hand) is created PAID immediately
@@ -83,7 +105,7 @@ export function hashCartContent(lines: CartLine[], staffDiscount: boolean): stri
  * with different content, it is a conflict (the caller decides how to report it).
  */
 export async function placeOrder(input: PlaceOrderInput): Promise<PlaceOrderResult> {
-  const { account, eventId, idempotencyKey, lines, requestedCode, takenBy } = input
+  const { account, eventId, idempotencyKey, lines, requestedCode, takenAt, offlineTotalCents, takenBy } = input
   const staffDiscount = takenBy?.staffDiscount ?? false
   const contentHash = hashCartContent(
     lines.map(({ line, item }) => ({ menuItemId: item.id, qty: line.qty, isGift: line.isGift })),
@@ -128,6 +150,8 @@ export async function placeOrder(input: PlaceOrderInput): Promise<PlaceOrderResu
             giftCents: totals.giftCents,
             discountCents: totals.discountCents,
             totalCents: totals.totalCents,
+            offlineTotalCents: offlineTotalCents ?? null,
+            placedAt: takenAt ?? now,
             ...(takenBy
               ? takenBy.immediatePay
                 ? { status: 'PAID' as const, createdById: takenBy.userId, paidById: takenBy.userId, paidAt: now }

@@ -2,7 +2,15 @@ import { NextResponse } from 'next/server'
 import { prisma } from '../../../../lib/prisma'
 import { readSessionCookie, requireRole, ORDER_TAKING_ROLES } from '../../../../lib/auth'
 import { readJson, staffAuthErrorResponse } from '../../../../lib/apiErrors'
-import { hashCartContent, isValidCart, placeOrder, resolveCartLines } from '../../../../lib/placeOrder'
+import {
+  hashCartContent,
+  isValidCart,
+  placeOrder,
+  resolveCartLines,
+  LATE_ARRIVAL_THRESHOLD_MS,
+  MAX_TAKEN_AT_FUTURE_MS,
+  MAX_TAKEN_AT_PAST_MS,
+} from '../../../../lib/placeOrder'
 import { serializeStaffOrder, staffOrderInclude } from '../../../../lib/staffOrderView'
 
 /**
@@ -13,9 +21,21 @@ import { serializeStaffOrder, staffOrderInclude } from '../../../../lib/staffOrd
  * Works even when customer self-ordering is closed.
  */
 export async function POST(request: Request) {
-  const body = await readJson<{ slug?: unknown; idempotencyKey?: unknown; lines?: unknown; staffDiscount?: unknown; requestedCode?: unknown }>(
-    request
-  )
+  const body = await readJson<{
+    slug?: unknown
+    idempotencyKey?: unknown
+    lines?: unknown
+    staffDiscount?: unknown
+    requestedCode?: unknown
+    /** The event the device had loaded when it took this order (B5): honoured over whatever
+     *  event is current now, so an order taken offline stays on the day it was actually taken. */
+    eventId?: unknown
+    /** When the device actually took the order, if it sat in an offline queue before this
+     *  request was made (B5). */
+    takenAt?: unknown
+    /** The subtotal shown to staff on the device, before it ever reached the server (B5). */
+    offlineTotalCents?: unknown
+  }>(request)
   if (!body) {
     return NextResponse.json({ error: 'Malformed request body' }, { status: 400 })
   }
@@ -35,12 +55,27 @@ export async function POST(request: Request) {
     typeof idempotencyKey !== 'string' || idempotencyKey.length === 0 || idempotencyKey.length > 100 ||
     !isValidCart(lines) ||
     (body.staffDiscount !== undefined && typeof body.staffDiscount !== 'boolean') ||
-    (body.requestedCode !== undefined && typeof body.requestedCode !== 'string')
+    (body.requestedCode !== undefined && typeof body.requestedCode !== 'string') ||
+    (body.eventId !== undefined && typeof body.eventId !== 'string') ||
+    (body.takenAt !== undefined && typeof body.takenAt !== 'string') ||
+    (body.offlineTotalCents !== undefined && (!Number.isInteger(body.offlineTotalCents) || (body.offlineTotalCents as number) < 0))
   ) {
     return NextResponse.json({ error: 'Missing or invalid fields' }, { status: 400 })
   }
   const staffDiscount = body.staffDiscount === true
   const requestedCode = body.requestedCode as string | undefined
+  const offlineTotalCents = body.offlineTotalCents as number | undefined
+
+  const now = Date.now()
+  let takenAt: Date | undefined
+  if (body.takenAt !== undefined) {
+    const parsed = new Date(body.takenAt as string)
+    if (Number.isNaN(parsed.getTime()) || now - parsed.getTime() > MAX_TAKEN_AT_PAST_MS || parsed.getTime() - now > MAX_TAKEN_AT_FUTURE_MS) {
+      return NextResponse.json({ error: 'Device time is out of range' }, { status: 400 })
+    }
+    takenAt = parsed
+  }
+  const isLate = takenAt !== undefined && now - takenAt.getTime() > LATE_ARRIVAL_THRESHOLD_MS
 
   const account = await prisma.account.findUniqueOrThrow({ where: { id: staff.accountId } })
 
@@ -62,12 +97,20 @@ export async function POST(request: Request) {
     return NextResponse.json(serializeStaffOrder(order), { status: 201 })
   }
 
-  const currentEvent = await prisma.event.findFirst({ where: { accountId: account.id, isCurrent: true } })
+  // An order that sat offline keeps the event it was actually taken under, even if a
+  // different one is current now; otherwise this falls back to today's live behaviour.
+  const requestedEventId = typeof body.eventId === 'string' ? body.eventId : undefined
+  const currentEvent = requestedEventId
+    ? await prisma.event.findFirst({ where: { id: requestedEventId, accountId: account.id } })
+    : await prisma.event.findFirst({ where: { accountId: account.id, isCurrent: true } })
   if (!currentEvent) {
-    return NextResponse.json({ error: 'There is no current event. Ask the owner to start one.' }, { status: 409 })
+    return NextResponse.json(
+      { error: requestedEventId ? 'Not found' : 'There is no current event. Ask the owner to start one.' },
+      { status: requestedEventId ? 404 : 409 }
+    )
   }
 
-  const resolved = await resolveCartLines(account.id, lines)
+  const resolved = await resolveCartLines(account.id, lines, { allowUnavailable: isLate })
   if (!resolved.ok) {
     return NextResponse.json(
       { error: 'Item no longer available', menuItemId: resolved.menuItemId, ...(resolved.name ? { name: resolved.name } : {}) },
@@ -85,6 +128,8 @@ export async function POST(request: Request) {
     idempotencyKey,
     lines: staffLines,
     requestedCode,
+    takenAt,
+    offlineTotalCents,
     takenBy: {
       userId: staff.userId,
       staffDiscount,

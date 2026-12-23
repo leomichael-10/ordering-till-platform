@@ -84,11 +84,8 @@ export async function DELETE(request: Request, { params }: { params: Promise<{ i
     return NextResponse.json({ error: 'Not found' }, { status: 404 })
   }
 
-  const lineCount = await prisma.orderLine.count({ where: { menuItemId: id } })
-  if (lineCount === 0) {
-    await prisma.menuItem.delete({ where: { id } })
-  } else {
-    await prisma.menuItem.update({ where: { id }, data: { available: false, archived: true } })
-  }
+  // Archived, never hard-deleted: an offline order taken before this change syncs in can still
+  // name this item, and the id must stay resolvable even for an item with no order history yet.
+  await prisma.menuItem.update({ where: { id }, data: { available: false, archived: true } })
   return new NextResponse(null, { status: 204 })
 }

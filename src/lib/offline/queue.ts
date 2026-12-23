@@ -9,8 +9,13 @@ export type QueuedStaffOrder = {
   slug: string
   lines: { menuItemId: string; qty: number; isGift: boolean }[]
   staffDiscount: boolean
-  /** ISO timestamp the order was first queued on this device; sync sends oldest first. */
+  /** ISO timestamp the order was first queued on this device — sync sends oldest first, and
+   *  resends this as `takenAt` so the server still knows when it was actually taken (B5). */
   queuedAt: string
+  /** The event the device had loaded when it took this order (B5). */
+  eventId?: string
+  /** The subtotal shown to staff before this order ever reached the server (B5's drift flag). */
+  offlineTotalCents?: number
   /** Set when the server has definitely rejected this order (not a connectivity problem). It
    *  stays queued and visible rather than being dropped silently; staff can see why and act. */
   lastError?: string

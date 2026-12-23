@@ -45,6 +45,11 @@ async function runSendLoop(): Promise<SyncOutcome> {
           idempotencyKey: order.idempotencyKey,
           lines: order.lines,
           staffDiscount: order.staffDiscount,
+          // The original take time (never regenerated on a retry), event and shown total, so
+          // a resend still gets B5's "never refused, flagged if drifted" treatment.
+          takenAt: order.queuedAt,
+          ...(order.eventId ? { eventId: order.eventId } : {}),
+          ...(order.offlineTotalCents !== undefined ? { offlineTotalCents: order.offlineTotalCents } : {}),
         }),
       })
     } catch {

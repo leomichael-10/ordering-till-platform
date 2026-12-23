@@ -195,6 +195,145 @@ describe('waiter orders', () => {
   })
 })
 
+describe('offline orders are never refused (B5)', () => {
+  it('keeps the event and the exact time it was taken, even if a different event is current now', async () => {
+    const choco = await prisma.account.findUniqueOrThrow({ where: { slug: 'choco' } })
+    const item = await firstItem('choco')
+    const takenEvent = await prisma.event.create({
+      data: { accountId: choco.id, name: 'Last night', staffDiscountPct: 0, isCurrent: false },
+    })
+    const takenAt = new Date(Date.now() - 10 * 60 * 1000).toISOString()
+
+    const response = await createStaffOrder(
+      jsonRequest('/api/staff/orders', await cookieFor('choco', 'sara'), {
+        slug: 'choco', idempotencyKey: crypto.randomUUID(), lines: [{ menuItemId: item.id, qty: 1 }],
+        eventId: takenEvent.id, takenAt,
+      })
+    )
+    const body = await response.json()
+    expect(response.status).toBe(201)
+    createdOrderIds.push(body.id)
+    const stored = await prisma.order.findUniqueOrThrow({ where: { id: body.id } })
+    expect(stored.eventId).toBe(takenEvent.id)
+    expect(stored.placedAt.toISOString()).toBe(takenAt)
+
+    await prisma.event.delete({ where: { id: takenEvent.id } })
+  })
+
+  it('refuses an eventId that belongs to another account (404)', async () => {
+    const morabba3 = await prisma.account.findUniqueOrThrow({ where: { slug: 'morabba3-9' } })
+    const theirEvent = await prisma.event.findFirstOrThrow({ where: { accountId: morabba3.id, isCurrent: true } })
+    const item = await firstItem('choco')
+
+    const response = await createStaffOrder(
+      jsonRequest('/api/staff/orders', await cookieFor('choco', 'sara'), {
+        slug: 'choco', idempotencyKey: crypto.randomUUID(), lines: [{ menuItemId: item.id, qty: 1 }],
+        eventId: theirEvent.id, takenAt: new Date().toISOString(),
+      })
+    )
+    expect(response.status).toBe(404)
+  })
+
+  it('refuses a device time far enough in the past or future to be implausible', async () => {
+    const item = await firstItem('choco')
+    const tooOld = new Date(Date.now() - 48 * 60 * 60 * 1000).toISOString()
+    const tooFuture = new Date(Date.now() + 60 * 60 * 1000).toISOString()
+
+    for (const takenAt of [tooOld, tooFuture]) {
+      const response = await createStaffOrder(
+        jsonRequest('/api/staff/orders', await cookieFor('choco', 'sara'), {
+          slug: 'choco', idempotencyKey: crypto.randomUUID(), lines: [{ menuItemId: item.id, qty: 1 }], takenAt,
+        })
+      )
+      expect(response.status).toBe(400)
+    }
+  })
+
+  it('saves a late-arriving order anyway when a line has since been archived or repriced, using the current price and flagging the drift', async () => {
+    const choco = await prisma.account.findUniqueOrThrow({ where: { slug: 'choco' } })
+    const item = await prisma.menuItem.create({ data: { accountId: choco.id, name: 'Was Available', priceCents: 1000 } })
+    const takenAt = new Date(Date.now() - 5 * 60 * 1000).toISOString() // 5 minutes ago: "late"
+    const offlineTotalCents = 1000 // what the device showed, at the old price, before syncing
+
+    // The price changed, and the item was archived, between taking the order and it reaching the server.
+    await prisma.menuItem.update({ where: { id: item.id }, data: { priceCents: 1500, archived: true, available: false } })
+
+    try {
+      const response = await createStaffOrder(
+        jsonRequest('/api/staff/orders', await cookieFor('choco', 'sara'), {
+          slug: 'choco', idempotencyKey: crypto.randomUUID(), lines: [{ menuItemId: item.id, qty: 1 }], takenAt, offlineTotalCents,
+        })
+      )
+      const body = await response.json()
+      expect(response.status).toBe(201)
+      createdOrderIds.push(body.id)
+      expect(body.totalCents).toBe(1500) // the server's current price, never the stale client one
+      expect(body.offlineTotalCents).toBe(1000) // what staff saw, kept so the mismatch can be flagged
+      const stored = await prisma.order.findUniqueOrThrow({ where: { id: body.id }, include: { lines: true } })
+      expect(stored.totalCents).toBe(1500)
+      expect(stored.offlineTotalCents).toBe(1000)
+      expect(stored.lines[0].unitPriceCents).toBe(1500)
+    } finally {
+      await prisma.menuItem.delete({ where: { id: item.id } })
+    }
+  })
+
+  it('counts a drifted offline order in businessStats, for the owner to see', async () => {
+    const choco = await prisma.account.findUniqueOrThrow({ where: { slug: 'choco' } })
+    const event = await prisma.event.findFirstOrThrow({ where: { accountId: choco.id, isCurrent: true } })
+    const before = await businessStats(choco.id, { kind: 'event', eventId: event.id })
+
+    const item = await prisma.menuItem.create({ data: { accountId: choco.id, name: 'Drift Stat Item', priceCents: 1000 } })
+    const takenAt = new Date(Date.now() - 5 * 60 * 1000).toISOString()
+    await prisma.menuItem.update({ where: { id: item.id }, data: { priceCents: 1200 } })
+
+    try {
+      const { body } = await (async () => {
+        const response = await createStaffOrder(
+          jsonRequest('/api/staff/orders', await cookieFor('choco', 'sara'), {
+            slug: 'choco', idempotencyKey: crypto.randomUUID(), lines: [{ menuItemId: item.id, qty: 1 }], takenAt, offlineTotalCents: 1000,
+          })
+        )
+        return { body: await response.json() }
+      })()
+      createdOrderIds.push(body.id)
+
+      const after = await businessStats(choco.id, { kind: 'event', eventId: event.id })
+      expect(after.flaggedOrders).toBe(before.flaggedOrders + 1)
+    } finally {
+      await prisma.menuItem.delete({ where: { id: item.id } })
+    }
+  })
+
+  it('still refuses a dropped item at once (409) for an order with no sign of having been taken offline', async () => {
+    const choco = await prisma.account.findUniqueOrThrow({ where: { slug: 'choco' } })
+    const item = await prisma.menuItem.create({ data: { accountId: choco.id, name: 'Freshly Sold Out', priceCents: 500, available: false } })
+
+    try {
+      const response = await createStaffOrder(
+        jsonRequest('/api/staff/orders', await cookieFor('choco', 'sara'), {
+          slug: 'choco', idempotencyKey: crypto.randomUUID(), lines: [{ menuItemId: item.id, qty: 1 }],
+        })
+      )
+      expect(response.status).toBe(409)
+    } finally {
+      await prisma.menuItem.delete({ where: { id: item.id } })
+    }
+  })
+
+  it('never resolves another account\'s item, offline leniency or not', async () => {
+    const theirItem = await firstItem('morabba3-9')
+    const takenAt = new Date(Date.now() - 5 * 60 * 1000).toISOString()
+
+    const response = await createStaffOrder(
+      jsonRequest('/api/staff/orders', await cookieFor('choco', 'sara'), {
+        slug: 'choco', idempotencyKey: crypto.randomUUID(), lines: [{ menuItemId: theirItem.id, qty: 1 }], takenAt,
+      })
+    )
+    expect(response.status).toBe(409)
+  })
+})
+
 describe('gifts', () => {
   it('lets a cashier gift a line, excluding it from the total', async () => {
     const item = await firstItem('choco')

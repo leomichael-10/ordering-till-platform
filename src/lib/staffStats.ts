@@ -33,6 +33,9 @@ export type BusinessStats = {
   selfServiceOrders: number
   selfServiceSalesCents: number
   waitingForHandOver: number
+  /** Orders that sat offline and had a price or availability drift by the time they reached
+   *  the server (B5) — flagged for the cashier (on the order itself) and the owner (here). */
+  flaggedOrders: number
   staff: StaffStat[]
 }
 
@@ -40,6 +43,14 @@ function paidWhere(accountId: string, period: StatsPeriod): Prisma.OrderWhereInp
   return period.kind === 'day'
     ? { accountId, status: 'PAID', paidAt: { gte: period.start, lt: period.end } }
     : { accountId, status: 'PAID', eventId: period.eventId }
+}
+
+/** Every order of the period regardless of status, by when it was taken — unlike `paidWhere`,
+ *  which only ever matches a paid order and so would miss a flagged order still unpaid. */
+function takenWhere(accountId: string, period: StatsPeriod): Prisma.OrderWhereInput {
+  return period.kind === 'day'
+    ? { accountId, placedAt: { gte: period.start, lt: period.end } }
+    : { accountId, eventId: period.eventId }
 }
 
 /**
@@ -50,7 +61,7 @@ function paidWhere(accountId: string, period: StatsPeriod): Prisma.OrderWhereInp
 export async function businessStats(accountId: string, period: StatsPeriod): Promise<BusinessStats> {
   const where = paidWhere(accountId, period)
 
-  const [all, byStaff, byStaffDiscounted, selfService, handOvers, waiting, owedByStaff, users] = await Promise.all([
+  const [all, byStaff, byStaffDiscounted, selfService, handOvers, waiting, owedByStaff, users, flaggedCandidates] = await Promise.all([
     prisma.order.aggregate({ where, _count: { _all: true }, _sum: { totalCents: true } }),
     prisma.order.groupBy({ by: ['createdById'], where: { ...where, createdById: { not: null } }, _count: { _all: true }, _sum: { totalCents: true } }),
     prisma.order.groupBy({ by: ['createdById'], where: { ...where, createdById: { not: null }, staffDiscount: true }, _count: { _all: true }, _sum: { totalCents: true } }),
@@ -74,7 +85,12 @@ export async function businessStats(accountId: string, period: StatsPeriod): Pro
       select: { id: true, displayName: true, username: true, role: true, active: true },
       orderBy: [{ role: 'asc' }, { displayName: 'asc' }],
     }),
+    prisma.order.findMany({
+      where: { ...takenWhere(accountId, period), offlineTotalCents: { not: null } },
+      select: { offlineTotalCents: true, totalCents: true },
+    }),
   ])
+  const flaggedOrders = flaggedCandidates.filter((order) => order.offlineTotalCents !== order.totalCents).length
 
   const taken = new Map(byStaff.map((row) => [row.createdById, row]))
   const discounted = new Map(byStaffDiscounted.map((row) => [row.createdById, row]))
@@ -106,6 +122,7 @@ export async function businessStats(accountId: string, period: StatsPeriod): Pro
     selfServiceOrders: selfService._count._all,
     selfServiceSalesCents: selfService._sum.totalCents ?? 0,
     waitingForHandOver: waiting,
+    flaggedOrders,
     staff,
   }
 }

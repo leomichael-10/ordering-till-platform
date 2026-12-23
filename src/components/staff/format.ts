@@ -23,6 +23,10 @@ export type StaffOrder = {
   giftCents: number
   discountCents: number
   totalCents: number
+  /** What staff saw on the device before this order ever reached the server, if it sat
+   *  offline for a while; null otherwise. A mismatch against totalCents is a price or
+   *  availability drift while it was offline (B5) — never used for money itself. */
+  offlineTotalCents: number | null
   note: string | null
   lines: { nameSnapshot: string; unitPriceCents: number; qty: number; isGift: boolean }[]
   takenBy: { name: string; role: 'OWNER' | 'CASHIER' | 'WAITER' } | null
