@@ -7,11 +7,6 @@ export function formatCairoTime(value: string | Date | null): string {
   return new Intl.DateTimeFormat('en-GB', { timeZone: 'Africa/Cairo', hour: '2-digit', minute: '2-digit' }).format(new Date(value))
 }
 
-export function ticketUrl(token: string): string {
-  const base = process.env.NEXT_PUBLIC_BASE_URL || (typeof window !== 'undefined' ? window.location.origin : '')
-  return `${base}/o/${token}`
-}
-
 export type StaffOrder = {
   id: string
   token: string

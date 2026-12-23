@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from 'react'
 import QRCode from 'qrcode'
-import { ticketPollingDone } from '../../../lib/ticket'
+import { ticketPollingDone, ticketUrl } from '../../../lib/ticket'
 
 type OrderStatus = 'PLACED' | 'CLAIMED' | 'PAID' | 'CANCELLED'
 
@@ -80,10 +80,7 @@ export function TicketPageClient({ token, initialOrder }: { token: string; initi
 
   useEffect(() => {
     if (canvasRef.current) {
-      // Falls back to the page's own origin so the QR is never "undefined/o/..." if the
-      // base-URL env var is unset or wrong in a given deployment.
-      const url = `${process.env.NEXT_PUBLIC_BASE_URL || window.location.origin}/o/${token}`
-      QRCode.toCanvas(canvasRef.current, url, { width: 240, errorCorrectionLevel: 'M' }).catch(() => {})
+      QRCode.toCanvas(canvasRef.current, ticketUrl(token), { width: 240, errorCorrectionLevel: 'M' }).catch(() => {})
     }
   }, [token])
 

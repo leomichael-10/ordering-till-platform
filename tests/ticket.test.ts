@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { ticketPollingDone } from '../src/lib/ticket'
+import { ticketPollingDone, ticketUrl } from '../src/lib/ticket'
 
 describe('ticketPollingDone (E1)', () => {
   it('keeps polling while the order is placed', () => {
@@ -14,5 +14,17 @@ describe('ticketPollingDone (E1)', () => {
   })
   it('stops when the order is cancelled', () => {
     expect(ticketPollingDone({ status: 'CANCELLED', collectedAt: null })).toBe(true)
+  })
+})
+
+describe('ticketUrl (E2)', () => {
+  it("uses the current site's address first", () => {
+    expect(ticketUrl('abc', { origin: 'https://preview.example.app', baseUrl: 'https://ordering.example.com' })).toBe('https://preview.example.app/o/abc')
+  })
+  it('falls back to the configured address on the server', () => {
+    expect(ticketUrl('abc', { origin: undefined, baseUrl: 'https://ordering.example.com/' })).toBe('https://ordering.example.com/o/abc')
+  })
+  it('is a relative link when neither is known', () => {
+    expect(ticketUrl('abc', { origin: undefined, baseUrl: undefined })).toBe('/o/abc')
   })
 })
