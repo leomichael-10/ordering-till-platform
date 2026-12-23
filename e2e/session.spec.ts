@@ -1,5 +1,6 @@
 import { test } from '@playwright/test'
 import { WAITER, db, existingOrderIds, expect, newOrdersBy, queuedOrderCount, signIn, userId } from './helpers'
+import { formatPrice } from '../src/lib/price'
 
 test.beforeEach(async ({ context }) => {
   await context.setExtraHTTPHeaders({ 'x-forwarded-for': `e2e-${crypto.randomUUID()}` })
@@ -18,13 +19,13 @@ test('the menu refreshes within 30 seconds, keeps the cart and names a drink tha
   await signIn(page, WAITER)
   await page.getByRole('button', { name: new RegExp(`^${escape(keep.name)}`) }).click()
   await page.getByRole('button', { name: new RegExp(`^${escape(soldOut.name)}`) }).click()
-  await expect(page.getByRole('button', { name: /^Send order/ })).toContainText(((keep.priceCents + soldOut.priceCents) / 100).toFixed(2))
+  await expect(page.getByRole('button', { name: /^Send order/ })).toContainText(formatPrice(keep.priceCents + soldOut.priceCents, 'EGP'))
 
   try {
     await db.menuItem.update({ where: { id: soldOut.id }, data: { available: false } })
     await expect(page.getByRole('status').filter({ hasText: 'No longer available' })).toContainText(soldOut.name, { timeout: 40_000 })
     // The rest of the cart is still there.
-    await expect(page.getByRole('button', { name: /^Send order/ })).toContainText((keep.priceCents / 100).toFixed(2))
+    await expect(page.getByRole('button', { name: /^Send order/ })).toContainText(formatPrice(keep.priceCents, 'EGP'))
   } finally {
     await db.menuItem.update({ where: { id: soldOut.id }, data: { available: true } })
   }

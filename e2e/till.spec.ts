@@ -78,7 +78,7 @@ test('cash received shows the change and is never sent (C11)', async ({ page }) 
 
   const received = (order.totalCents + 5500) / 100
   await page.getByLabel('Cash received').fill(String(received))
-  await expect(page.getByRole('status').filter({ hasText: 'Change' })).toHaveText('Change 55.00 EGP')
+  await expect(page.getByRole('status').filter({ hasText: 'Change' })).toHaveText('Change 55 EGP')
 
   const payRequest = page.waitForRequest((request) => request.url().includes(`/api/till/orders/${order.id}/pay`))
   await page.getByRole('button', { name: /^Cash taken · / }).first().click()

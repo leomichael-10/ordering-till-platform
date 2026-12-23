@@ -37,7 +37,7 @@ export function AdminShell({
       <SessionExpiryGuard slug={slug} />
       <header className="mb-6 flex flex-wrap items-center justify-between gap-4 border-b border-black/10 pb-4 dark:border-white/10">
         <div>
-          <p className="text-sm text-black/60 dark:text-white/60">Signed in as {displayName}</p>
+          <p className="text-sm text-black/60 dark:text-white/60">Signed in as <span dir="auto">{displayName}</span></p>
           <nav className="mt-2 flex gap-4">
             {TABS.map((tab) => (
               <Link

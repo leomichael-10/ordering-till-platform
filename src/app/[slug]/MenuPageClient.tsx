@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from 'react'
 import Link from 'next/link'
 import { addItem, cartItemCount, checkCart, loadCart, saveCart, setQty, type CartLine } from '../../lib/cart'
 import { currentOrderLines, groupMenu } from '../../lib/menuGroups'
+import { formatPrice } from '../../lib/price'
 
 type MenuItem = {
   id: string
@@ -18,10 +19,6 @@ type MenuResponse = {
   currency: string
   orderingOpen: boolean
   items: MenuItem[]
-}
-
-function formatPrice(cents: number, currency: string): string {
-  return `${(cents / 100).toFixed(2)} ${currency}`
 }
 
 export function MenuPageClient({ slug }: { slug: string }) {
@@ -93,7 +90,7 @@ export function MenuPageClient({ slug }: { slug: string }) {
   if (!menu.orderingOpen) {
     return (
       <div className="p-6">
-        <h1 className="mb-2 text-xl font-semibold">{menu.businessName}</h1>
+        <h1 className="mb-2 text-xl font-semibold" dir="auto">{menu.businessName}</h1>
         <p className="text-sm text-black/60 dark:text-white/60">Ordering is closed right now. Check back soon.</p>
       </div>
     )
@@ -116,7 +113,7 @@ export function MenuPageClient({ slug }: { slug: string }) {
           <nav aria-label="Categories" className="sticky top-0 z-10 -mx-6 mb-4 flex gap-2 overflow-x-auto bg-background px-6 py-2">
             {groups.map((group, index) => (
               <a key={group.category} href={`#category-${index}`} className="shrink-0 rounded-full border border-black/15 px-4 py-2 text-sm dark:border-white/20" dir="auto">
-                {group.category}
+                <span dir="auto">{group.category}</span>
               </a>
             ))}
           </nav>

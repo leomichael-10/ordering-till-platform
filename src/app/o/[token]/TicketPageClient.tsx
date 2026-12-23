@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from 'react'
 import QRCode from 'qrcode'
 import { ticketPollingDone, ticketUrl } from '../../../lib/ticket'
+import { formatPrice } from '../../../lib/price'
 
 type OrderStatus = 'PLACED' | 'CLAIMED' | 'PAID' | 'CANCELLED'
 
@@ -25,10 +26,6 @@ const STATUS_COPY: Record<OrderStatus, string> = {
   CLAIMED: 'Cashier has your order',
   PAID: 'Paid — collect your drinks',
   CANCELLED: 'Order cancelled',
-}
-
-function formatPrice(cents: number, currency: string): string {
-  return `${(cents / 100).toFixed(2)} ${currency}`
 }
 
 function isTicketOrder(body: unknown): body is TicketOrder {
@@ -111,7 +108,7 @@ export function TicketPageClient({ token, initialOrder }: { token: string; initi
 
   return (
     <div className="mx-auto max-w-sm p-6">
-      <h1 className="mb-4 text-xl font-semibold">{order.businessName}</h1>
+      <h1 className="mb-4 text-xl font-semibold" dir="auto">{order.businessName}</h1>
 
       <div className="mb-4 rounded bg-white p-4 text-center">
         <canvas ref={canvasRef} width={240} height={240} className="mx-auto" />
@@ -126,7 +123,7 @@ export function TicketPageClient({ token, initialOrder }: { token: string; initi
         {order.lines.map((line, i) => (
           <li key={i} className="flex justify-between text-sm">
             <span>
-              {line.qty}× {line.nameSnapshot}
+              {line.qty}× <span dir="auto">{line.nameSnapshot}</span>
               {line.isGift && ' (gift)'}
             </span>
             <span>{line.isGift ? formatPrice(0, order.currency) : formatPrice(line.unitPriceCents * line.qty, order.currency)}</span>

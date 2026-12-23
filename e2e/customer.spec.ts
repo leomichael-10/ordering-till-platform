@@ -1,5 +1,6 @@
 import { test } from '@playwright/test'
 import { db, expect } from './helpers'
+import { formatPrice } from '../src/lib/price'
 
 test.afterAll(async () => {
   await db.$disconnect()
@@ -42,11 +43,11 @@ test('category pills for 2 or more categories (E3)', async ({ page }) => {
 test('the menu refreshes when the customer comes back to it (E3)', async ({ page }) => {
   const [first] = await chocoItems()
   await page.goto('/choco')
-  await expect(page.getByText(`${(first.priceCents / 100).toFixed(2)} EGP`).first()).toBeVisible()
+  await expect(page.getByText(formatPrice(first.priceCents, 'EGP')).first()).toBeVisible()
   try {
     await db.menuItem.update({ where: { id: first.id }, data: { priceCents: 9900 } })
     await page.evaluate(() => window.dispatchEvent(new Event('focus')))
-    await expect(page.getByText('99.00 EGP').first()).toBeVisible()
+    await expect(page.getByText('99 EGP').first()).toBeVisible()
   } finally {
     await db.menuItem.update({ where: { id: first.id }, data: { priceCents: first.priceCents } })
   }

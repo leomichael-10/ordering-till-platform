@@ -78,7 +78,7 @@ export function EventsClient({ slug }: { slug: string }) {
             <li key={event.id} className="flex flex-wrap items-center gap-3 rounded border border-black/10 p-3 dark:border-white/10">
               <div className="min-w-0 flex-1">
                 <p>
-                  {event.name} {event.isCurrent ? <span className="text-xs font-semibold text-green-700 dark:text-green-400">CURRENT</span> : null}
+                  <span dir="auto">{event.name}</span> {event.isCurrent ? <span className="text-xs font-semibold text-green-700 dark:text-green-400">CURRENT</span> : null}
                 </p>
               </div>
               <label className="flex items-center gap-1 text-sm">

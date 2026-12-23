@@ -22,7 +22,7 @@ describe('formatFailedOrderDetails', () => {
     const text = formatFailedOrderDetails(order(), 'EGP')
     expect(text).toContain('2x Americano')
     expect(text).toContain('1x Croissant')
-    expect(text).toContain('110.00 EGP')
+    expect(text).toContain('110 EGP')
     expect(text).toContain('There is no current event.')
   })
 

@@ -130,7 +130,7 @@ export function StaffClient({ slug }: { slug: string }) {
             <li key={user.id} className="flex flex-wrap items-center gap-3 rounded border border-black/10 p-3 dark:border-white/10">
               <div className="min-w-0 flex-1">
                 <p>
-                  {user.displayName} <span className="text-sm text-black/60 dark:text-white/60">@{user.username}</span>
+                  <span dir="auto">{user.displayName}</span> <span className="text-sm text-black/60 dark:text-white/60">@{user.username}</span>
                 </p>
                 <p className="text-xs text-black/50 dark:text-white/50">
                   {user.role} · {user.active ? 'active' : 'deactivated'}

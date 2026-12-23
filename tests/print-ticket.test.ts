@@ -22,12 +22,12 @@ describe('ticketModel (C9)', () => {
     expect(t.code).toBe('CH-4K7P')
     expect(t.takenBy).toBe('Waiter: Sara')
     expect(t.lines).toEqual([
-      { qty: 2, name: 'لاتيه', gift: false, price: '90.00 EGP' },
+      { qty: 2, name: 'لاتيه', gift: false, price: '90 EGP' },
       { qty: 1, name: 'لاتيه', gift: true, price: 'GIFT' },
     ])
-    expect(t.giftLine).toBe('Gifts −45.00 EGP')
+    expect(t.giftLine).toBe('Gifts −45 EGP')
     expect(t.note).toBe('No sugar')
-    expect(t.total).toBe('90.00 EGP')
+    expect(t.total).toBe('90 EGP')
   })
 
   it('says NOT PAID for an unpaid order and PAID for a paid one', () => {

@@ -120,7 +120,8 @@ Sign-out, `mustChangePassword` in the API, `/api/session/refresh`, rate limits, 
 
 ## Part F: Mobile-first redesign (last)
 
-- [ ] **F1. Shared design.** Button, Input, Card, Badge, Tabs, BottomSheet, Dialog, Toast, EmptyState and Skeleton in Tailwind, no new UI library. Warm, clean, modern cafe look. One font family for English and Arabic through `next/font`, also available offline. `dir="auto"` on names. 48px tap targets, 16px inputs. Prices as "45 EGP" or "45.50 EGP".
+- [x] **F1. Shared design.** Button, Input, Card, Badge, Tabs, BottomSheet, Dialog, Toast, EmptyState and Skeleton in Tailwind, no new UI library. Warm, clean, modern cafe look. One font family for English and Arabic through `next/font`, also available offline. `dir="auto"` on names. 48px tap targets, 16px inputs. Prices as "45 EGP" or "45.50 EGP".
+  Proof: src/components/ui/ (Button, Input, Card, Badge, Tabs, BottomSheet, Dialog, Toast, EmptyState, Skeleton, ErrorState); tests/design-kit.test.ts (price "45 EGP"/"45.50 EGP", 48px/16px recipes, dir="auto" on every rendered name); e2e/design.spec.ts (Cairo from this site incl. Arabic, no tap target under 48px, no input under 16px).
 - [ ] **F2. Accent colour.** Optional `accentColor` on `Account` with a picker in Settings. Used on the customer menu, cart and ticket, always with readable text.
 - [ ] **F3. Customer.** Business header, sticky category pills, large drink cards, sticky cart bar with count and total, a cart with large steppers and a fixed Place order button, and a ticket with Ordered, Paid, Collected.
 - [ ] **F4. Waiter.** As few taps as possible: two-column drink grid, tap to add, sticky bar with the total and one large Send order button. Bottom tabs for New order and My orders.

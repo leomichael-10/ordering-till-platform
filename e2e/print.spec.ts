@@ -56,9 +56,9 @@ test('a 15-line order with Arabic names prints on 80 mm paper (C9)', async ({ br
   expect(printed.text).toContain('(GIFT)')
   expect(printed.text).toContain('بدون سكر')
   for (const name of names) expect(printed.text).toContain(name)
-  expect(printed.text).toContain('Gifts −45.00 EGP')
-  expect(printed.text.match(/45\.00 EGP/g)?.length).toBe(15) // 14 paid line prices + the gifts line
-  expect(printed.text).toContain('630.00 EGP')
+  expect(printed.text).toContain('Gifts −45 EGP')
+  expect(printed.text.match(/\b45 EGP/g)?.length).toBe(15) // 14 paid line prices + the gifts line
+  expect(printed.text).toContain('630 EGP')
 
   // A picture of the ticket as printed, for a person to check.
   mkdirSync(SCREENSHOT_DIR, { recursive: true })

@@ -113,7 +113,7 @@ export function OrderEditor({
             <button type="button" aria-label={`Fewer ${line.name}`} onClick={() => change(line.key, { qty: line.qty - 1 })} className="h-10 w-10 rounded bg-white/10 text-xl">−</button>
             <span className="w-8 text-center text-lg font-semibold">{line.qty}</span>
             <button type="button" aria-label={`More ${line.name}`} onClick={() => change(line.key, { qty: line.qty + 1 })} className="h-10 w-10 rounded bg-white/10 text-xl">+</button>
-            <span className="flex-1">{line.name} · {formatPrice(line.unitPriceCents, currency)}</span>
+            <span className="flex-1"><span dir="auto">{line.name}</span> · {formatPrice(line.unitPriceCents, currency)}</span>
             <span className="flex items-center gap-1 text-sm">
               <button type="button" aria-label={`One less gift ${line.name}`} onClick={() => change(line.key, { giftQty: line.giftQty - 1 })} className="h-10 w-10 rounded bg-white/10">−</button>
               <span className={`min-w-14 text-center ${line.giftQty > 0 ? 'font-semibold text-amber-400' : 'text-white/60'}`}>{line.giftQty} gift</span>
@@ -126,7 +126,7 @@ export function OrderEditor({
         <div className="mb-3 flex flex-wrap gap-2">
           {menu.map((item) => (
             <button key={item.id} type="button" onClick={() => add(item)} className="rounded bg-white/10 px-3 py-2 text-sm">
-              + {item.name}
+              + <span dir="auto">{item.name}</span>
             </button>
           ))}
         </div>

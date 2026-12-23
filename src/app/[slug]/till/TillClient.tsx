@@ -293,7 +293,7 @@ export function TillClient({
           <span>
             {order.code}
             {order.eventId !== lists.currentEventId && order.eventName && (
-              <span className="ml-2 rounded bg-amber-500/20 px-1 text-xs text-amber-200">{order.eventName}</span>
+              <span className="ml-2 rounded bg-amber-500/20 px-1 text-xs text-amber-200" dir="auto">{order.eventName}</span>
             )}
           </span>
           <span>{formatPrice(order.totalCents, currency)}</span>
@@ -499,8 +499,8 @@ export function TillClient({
 
       <header className="mb-4 flex flex-wrap items-center justify-between gap-3 border-b border-white/10 pb-3">
         <div>
-          <h1 className="text-lg font-semibold">{businessName} · Till</h1>
-          <p className="text-sm text-white/60">Signed in as {displayName}</p>
+          <h1 className="text-lg font-semibold"><span dir="auto">{businessName}</span> · Till</h1>
+          <p className="text-sm text-white/60">Signed in as <span dir="auto">{displayName}</span></p>
           <OfflineStatus status={offlineSync} className="text-xs text-white/40" />
         </div>
         <div className="flex items-center gap-2">
@@ -636,7 +636,7 @@ export function TillClient({
               <ul className="my-3 space-y-1 text-lg">
                 {found.lines.map((line, i) => (
                   <li key={i}>
-                    {line.qty}× {line.nameSnapshot}
+                    {line.qty}× <span dir="auto">{line.nameSnapshot}</span>
                   </li>
                 ))}
               </ul>
@@ -741,7 +741,7 @@ export function TillClient({
               {lists.waiters.map((waiter) => (
                 <li key={waiter.id} className="rounded border border-white/10 p-2">
                   <div className="flex items-center justify-between gap-2">
-                    <span className="font-semibold">{waiter.name} owes {formatPrice(waiter.totalCents, currency)} ({waiter.orders.length})</span>
+                    <span className="font-semibold"><span dir="auto">{waiter.name}</span> owes {formatPrice(waiter.totalCents, currency)} ({waiter.orders.length})</span>
                     <button
                       type="button"
                       disabled={busy || selectedOf(waiter).length === 0}

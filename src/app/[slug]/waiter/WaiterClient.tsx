@@ -144,8 +144,8 @@ export function WaiterClient({
       <SessionExpiryGuard slug={slug} />
       <header className="mb-4 flex items-start justify-between gap-3 border-b border-white/10 pb-3">
         <div>
-          <p className="text-sm text-white/60">{businessName}</p>
-          <h1 className="text-lg font-semibold">{displayName}</h1>
+          <p className="text-sm text-white/60" dir="auto">{businessName}</p>
+          <h1 className="text-lg font-semibold" dir="auto">{displayName}</h1>
           {progress && (
             <p className="mt-1 text-sm text-white/70">
               Today: {progress.ordersTaken} {progress.ordersTaken === 1 ? 'order' : 'orders'} · {formatPrice(progress.salesCents, currency)}
@@ -193,7 +193,7 @@ export function WaiterClient({
             <ul className="space-y-1 text-sm">
               {confirmed.lines.map((line, i) => (
                 <li key={i} className="flex justify-between">
-                  <span>{line.qty}× {line.nameSnapshot}</span>
+                  <span>{line.qty}× <span dir="auto">{line.nameSnapshot}</span></span>
                   <span>{formatPrice(line.unitPriceCents * line.qty, currency)}</span>
                 </li>
               ))}

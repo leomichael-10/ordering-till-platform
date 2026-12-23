@@ -106,7 +106,7 @@ export function ReportClient({ slug, currency }: { slug: string; currency: strin
             <tbody>
               {report.stats.staff.map((row) => (
                 <tr key={row.userId} className={`border-b border-black/5 dark:border-white/5 ${row.active ? '' : 'opacity-50'}`}>
-                  <td className="py-2 pr-2">{row.displayName}{row.active ? '' : ' (deactivated)'}</td>
+                  <td className="py-2 pr-2"><span dir="auto">{row.displayName}</span>{row.active ? '' : ' (deactivated)'}</td>
                   <td className="py-2 pr-2">{ROLE_LABELS[row.role]}</td>
                   <td className="py-2 pr-2">{row.ordersTaken}</td>
                   <td className="py-2 pr-2">{formatPrice(row.salesCents, currency)}</td>

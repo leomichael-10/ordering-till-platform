@@ -292,7 +292,7 @@ export function OrderPad({
                     onClick={() => change(item.id, 1)}
                     className="block w-full text-left"
                   >
-                    <span className="block truncate font-medium">{item.name}</span>
+                    <span className="block truncate font-medium" dir="auto">{item.name}</span>
                     <span className="text-sm text-white/60">
                       {item.available ? formatPrice(item.priceCents, currency) : 'Sold out'}
                     </span>

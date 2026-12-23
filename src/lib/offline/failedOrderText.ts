@@ -1,4 +1,5 @@
 import type { QueuedStaffOrder } from './queue'
+import { formatPrice } from '../price'
 
 /**
  * Plain-text summary of a queued order the server has definitely rejected, for a staff member
@@ -10,7 +11,7 @@ export function formatFailedOrderDetails(order: QueuedStaffOrder, currency: stri
   return [
     `Order not sent (queued ${order.queuedAt})`,
     lineText,
-    `Total: ${(totalCents / 100).toFixed(2)} ${currency}`,
+    `Total: ${formatPrice(totalCents, currency)}`,
     `Reason: ${order.lastError ?? 'Unknown'}`,
   ].join('\n')
 }

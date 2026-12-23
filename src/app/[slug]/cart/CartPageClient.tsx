@@ -4,16 +4,13 @@ import { useCallback, useEffect, useState } from 'react'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import { checkCart, clearOrderKey, ensureOrderKey, loadCart, orderLinesFor, saveCart, setQty, type CartLine } from '../../../lib/cart'
+import { formatPrice } from '../../../lib/price'
 
 type MenuItem = {
   id: string
   name: string
   priceCents: number
   available: boolean
-}
-
-function formatPrice(cents: number, currency: string): string {
-  return `${(cents / 100).toFixed(2)} ${currency}`
 }
 
 export function CartPageClient({ slug }: { slug: string }) {
@@ -159,7 +156,7 @@ export function CartPageClient({ slug }: { slug: string }) {
           if (!item) return null
           return (
             <li key={line.menuItemId} className="flex items-center justify-between gap-3 rounded border border-black/10 p-3 dark:border-white/10">
-              <span className="flex-1">{item.name}</span>
+              <span className="flex-1" dir="auto">{item.name}</span>
               <div className="flex items-center gap-2">
                 <button
                   onClick={() => updateQty(line.menuItemId, line.qty - 1)}
