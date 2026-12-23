@@ -2,7 +2,7 @@ import { NextResponse } from 'next/server'
 import { prisma } from '../../../../lib/prisma'
 import { readSessionCookie, requireRole, ORDER_TAKING_ROLES } from '../../../../lib/auth'
 import { readJson, staffAuthErrorResponse } from '../../../../lib/apiErrors'
-import { isValidCart, placeOrder, resolveCartLines } from '../../../../lib/placeOrder'
+import { hashCartContent, isValidCart, placeOrder, resolveCartLines } from '../../../../lib/placeOrder'
 import { serializeStaffOrder, staffOrderInclude } from '../../../../lib/staffOrderView'
 
 /**
@@ -13,7 +13,9 @@ import { serializeStaffOrder, staffOrderInclude } from '../../../../lib/staffOrd
  * Works even when customer self-ordering is closed.
  */
 export async function POST(request: Request) {
-  const body = await readJson<{ slug?: unknown; idempotencyKey?: unknown; lines?: unknown; staffDiscount?: unknown }>(request)
+  const body = await readJson<{ slug?: unknown; idempotencyKey?: unknown; lines?: unknown; staffDiscount?: unknown; requestedCode?: unknown }>(
+    request
+  )
   if (!body) {
     return NextResponse.json({ error: 'Malformed request body' }, { status: 400 })
   }
@@ -32,12 +34,34 @@ export async function POST(request: Request) {
   if (
     typeof idempotencyKey !== 'string' || idempotencyKey.length === 0 || idempotencyKey.length > 100 ||
     !isValidCart(lines) ||
-    (body.staffDiscount !== undefined && typeof body.staffDiscount !== 'boolean')
+    (body.staffDiscount !== undefined && typeof body.staffDiscount !== 'boolean') ||
+    (body.requestedCode !== undefined && typeof body.requestedCode !== 'string')
   ) {
     return NextResponse.json({ error: 'Missing or invalid fields' }, { status: 400 })
   }
+  const staffDiscount = body.staffDiscount === true
+  const requestedCode = body.requestedCode as string | undefined
 
   const account = await prisma.account.findUniqueOrThrow({ where: { id: staff.accountId } })
+
+  // A replay must succeed even if a line has since gone unavailable, so this is checked
+  // before resolving the cart against the live menu.
+  const existing = await prisma.order.findUnique({ where: { idempotencyKey } })
+  if (existing) {
+    if (existing.accountId !== account.id) {
+      return NextResponse.json({ error: 'Not found' }, { status: 404 })
+    }
+    const contentHash = hashCartContent(lines, staffDiscount)
+    const order = await prisma.order.findUniqueOrThrow({ where: { id: existing.id }, include: staffOrderInclude })
+    if (existing.contentHash !== null && existing.contentHash !== contentHash) {
+      return NextResponse.json(
+        { error: 'This idempotency key was already used for a different order', order: serializeStaffOrder(order) },
+        { status: 409 }
+      )
+    }
+    return NextResponse.json(serializeStaffOrder(order), { status: 201 })
+  }
+
   const currentEvent = await prisma.event.findFirst({ where: { accountId: account.id, isCurrent: true } })
   if (!currentEvent) {
     return NextResponse.json({ error: 'There is no current event. Ask the owner to start one.' }, { status: 409 })
@@ -60,9 +84,10 @@ export async function POST(request: Request) {
     eventId: currentEvent.id,
     idempotencyKey,
     lines: staffLines,
+    requestedCode,
     takenBy: {
       userId: staff.userId,
-      staffDiscount: body.staffDiscount === true,
+      staffDiscount,
       discountPct: currentEvent.staffDiscountPct,
       immediatePay: staff.role !== 'WAITER',
     },
@@ -72,6 +97,13 @@ export async function POST(request: Request) {
   }
   if (result.kind === 'no-unique-code') {
     return NextResponse.json({ error: 'Could not generate a unique order code' }, { status: 500 })
+  }
+  if (result.kind === 'conflict') {
+    const order = await prisma.order.findUniqueOrThrow({ where: { id: result.order.id }, include: staffOrderInclude })
+    return NextResponse.json(
+      { error: 'This idempotency key was already used for a different order', order: serializeStaffOrder(order) },
+      { status: 409 }
+    )
   }
 
   const order = await prisma.order.findUniqueOrThrow({ where: { id: result.order.id }, include: staffOrderInclude })

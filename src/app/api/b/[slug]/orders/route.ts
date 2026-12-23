@@ -1,13 +1,14 @@
 import { NextResponse } from 'next/server'
 import { prisma } from '../../../../../lib/prisma'
 import { checkRateLimit, getClientIp, readCookie, RATE_LIMIT_BROWSER_COOKIE_NAME } from '../../../../../lib/rateLimit'
-import { isValidCart, placeOrder, resolveCartLines } from '../../../../../lib/placeOrder'
+import { hashCartContent, isValidCart, placeOrder, resolveCartLines } from '../../../../../lib/placeOrder'
 
 const THIRTY_DAYS_SECONDS = 30 * 24 * 60 * 60
 
 type OrderRequestBody = {
   idempotencyKey?: unknown
   lines?: unknown
+  requestedCode?: unknown
 }
 
 export async function POST(request: Request, { params }: { params: Promise<{ slug: string }> }) {
@@ -38,20 +39,36 @@ export async function POST(request: Request, { params }: { params: Promise<{ slu
   const { idempotencyKey, lines } = body
   if (
     typeof idempotencyKey !== 'string' || idempotencyKey.length === 0 || idempotencyKey.length > 100 ||
-    !isValidCart(lines)
+    !isValidCart(lines) ||
+    (body.requestedCode !== undefined && typeof body.requestedCode !== 'string')
   ) {
     return NextResponse.json({ error: 'Missing or invalid fields' }, { status: 400 })
   }
+  const requestedCode = body.requestedCode as string | undefined
 
   const account = await prisma.account.findUnique({ where: { slug } })
   if (!account) {
     return NextResponse.json({ error: 'Not found' }, { status: 404 })
   }
 
+  // A replay must succeed even if a line has since gone unavailable, so this is checked
+  // before resolving the cart against the live menu.
   const existing = await prisma.order.findUnique({ where: { idempotencyKey } })
   if (existing) {
     if (existing.accountId !== account.id) {
       return NextResponse.json({ error: 'Not found' }, { status: 404 })
+    }
+    const contentHash = hashCartContent(lines, false)
+    if (existing.contentHash !== null && existing.contentHash !== contentHash) {
+      return NextResponse.json(
+        {
+          error: 'This idempotency key was already used for a different order',
+          token: existing.token,
+          code: existing.code,
+          totalCents: existing.totalCents,
+        },
+        { status: 409 }
+      )
     }
     return NextResponse.json(
       { token: existing.token, code: existing.code, totalCents: existing.totalCents },
@@ -74,12 +91,23 @@ export async function POST(request: Request, { params }: { params: Promise<{ slu
 
   // A customer can never gift a line, no matter what the request body claims; only staff can.
   const customerLines = resolved.lines.map(({ line, item }) => ({ line: { ...line, isGift: false }, item }))
-  const result = await placeOrder({ account, eventId: currentEvent.id, idempotencyKey, lines: customerLines })
+  const result = await placeOrder({ account, eventId: currentEvent.id, idempotencyKey, lines: customerLines, requestedCode })
   if (result.kind === 'not-found') {
     return NextResponse.json({ error: 'Not found' }, { status: 404 })
   }
   if (result.kind === 'no-unique-code') {
     return NextResponse.json({ error: 'Could not generate a unique order code' }, { status: 500 })
+  }
+  if (result.kind === 'conflict') {
+    return NextResponse.json(
+      {
+        error: 'This idempotency key was already used for a different order',
+        token: result.order.token,
+        code: result.order.code,
+        totalCents: result.order.totalCents,
+      },
+      { status: 409 }
+    )
   }
   const { order } = result
   const response = NextResponse.json({ token: order.token, code: order.code, totalCents: order.totalCents }, { status: 201 })

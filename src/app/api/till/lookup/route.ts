@@ -18,7 +18,9 @@ export async function GET(request: Request) {
     'token' in query
       ? await prisma.order.findFirst({ where: { token: query.token, accountId }, include: staffOrderInclude })
       : await prisma.order.findFirst({
-          where: { code: query.code, accountId },
+          // A device-offered code might have lost the race to another order and been given a
+          // different final code; it stays searchable via requestedCode either way.
+          where: { accountId, OR: [{ code: query.code }, { requestedCode: query.code }] },
           include: staffOrderInclude,
           // Codes are unique within an event; prefer the current event, then the newest.
           orderBy: [{ event: { isCurrent: 'desc' } }, { placedAt: 'desc' }],

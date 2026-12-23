@@ -79,6 +79,70 @@ describe('POST /api/b/[slug]/orders', () => {
     }
   })
 
+  it('returns 409 with the existing order when the same idempotency key is reused with different content', async () => {
+    const choco = await prisma.account.findUniqueOrThrow({ where: { slug: 'choco' } })
+    const item = await prisma.menuItem.findFirstOrThrow({ where: { accountId: choco.id, available: true, archived: false } })
+    const idempotencyKey = crypto.randomUUID()
+    const first = await orderRequest('choco', { idempotencyKey, lines: [{ menuItemId: item.id, qty: 1 }] })
+    const second = await orderRequest('choco', { idempotencyKey, lines: [{ menuItemId: item.id, qty: 2 }] })
+    expect(first.status).toBe(201)
+    expect(second.status).toBe(409)
+    const firstBody = await first.json()
+    const secondBody = await second.json()
+    try {
+      expect(secondBody.token).toBe(firstBody.token)
+      expect(await prisma.order.count({ where: { idempotencyKey } })).toBe(1)
+    } finally {
+      const order = await prisma.order.findUniqueOrThrow({ where: { idempotencyKey } })
+      await prisma.orderLine.deleteMany({ where: { orderId: order.id } })
+      await prisma.order.delete({ where: { id: order.id } })
+    }
+  })
+
+  it("creates the order with the device's requested code when that code is free", async () => {
+    const choco = await prisma.account.findUniqueOrThrow({ where: { slug: 'choco' } })
+    const item = await prisma.menuItem.findFirstOrThrow({ where: { accountId: choco.id, available: true, archived: false } })
+    const requestedCode = `${choco.codePrefix}-Z9Z9`
+    const response = await orderRequest('choco', { idempotencyKey: crypto.randomUUID(), lines: [{ menuItemId: item.id, qty: 1 }], requestedCode })
+    expect(response.status).toBe(201)
+    const body = await response.json()
+    expect(body.code).toBe(requestedCode)
+    const order = await prisma.order.findUniqueOrThrow({ where: { token: body.token } })
+    try {
+      expect(order.requestedCode).toBe(requestedCode)
+    } finally {
+      await prisma.orderLine.deleteMany({ where: { orderId: order.id } })
+      await prisma.order.delete({ where: { id: order.id } })
+    }
+  })
+
+  it("falls back to a generated code when the device's requested code is already taken in this event", async () => {
+    const choco = await prisma.account.findUniqueOrThrow({ where: { slug: 'choco' } })
+    const event = await prisma.event.findFirstOrThrow({ where: { accountId: choco.id, isCurrent: true } })
+    const item = await prisma.menuItem.findFirstOrThrow({ where: { accountId: choco.id, available: true, archived: false } })
+    const requestedCode = `${choco.codePrefix}-Q7Q7`
+    const blocker = await prisma.order.create({
+      data: { accountId: choco.id, eventId: event.id, token: crypto.randomUUID(), code: requestedCode, idempotencyKey: crypto.randomUUID() },
+    })
+    try {
+      const response = await orderRequest('choco', {
+        idempotencyKey: crypto.randomUUID(), lines: [{ menuItemId: item.id, qty: 1 }], requestedCode,
+      })
+      expect(response.status).toBe(201)
+      const body = await response.json()
+      expect(body.code).not.toBe(requestedCode)
+      const order = await prisma.order.findUniqueOrThrow({ where: { token: body.token } })
+      try {
+        expect(order.requestedCode).toBe(requestedCode)
+      } finally {
+        await prisma.orderLine.deleteMany({ where: { orderId: order.id } })
+        await prisma.order.delete({ where: { id: order.id } })
+      }
+    } finally {
+      await prisma.order.delete({ where: { id: blocker.id } })
+    }
+  })
+
   it("returns 404 when an idempotency key already belongs to a different account", async () => {
     const choco = await prisma.account.findUniqueOrThrow({ where: { slug: 'choco' } })
     const morabba3 = await prisma.account.findUniqueOrThrow({ where: { slug: 'morabba3-9' } })

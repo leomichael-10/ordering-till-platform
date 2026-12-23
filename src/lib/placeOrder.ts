@@ -1,3 +1,4 @@
+import { createHash } from 'crypto'
 import { Prisma, type Order } from '@prisma/client'
 import { prisma } from './prisma'
 import { computeTotals } from './totals'
@@ -43,6 +44,8 @@ export type PlaceOrderInput = {
   eventId: string
   idempotencyKey: string
   lines: ResolvedLine[]
+  /** The code the device showed before contacting the server (offline-first creation). */
+  requestedCode?: string
   /**
    * Set for an order a waiter or cashier rings up, stamped with who created it. A counter
    * order (cashier or owner, cash already in hand) is created PAID immediately
@@ -56,23 +59,44 @@ export type PlaceOrderInput = {
 export type PlaceOrderResult =
   | { kind: 'created'; order: Order }
   | { kind: 'replayed'; order: Order }
+  | { kind: 'conflict'; order: Order }
   | { kind: 'not-found' }
   | { kind: 'no-unique-code' }
 
 /**
+ * A stable fingerprint of what the client asked for, to tell a genuine retry from a reused
+ * key. Built from the raw cart (not the resolved menu lookup), so a caller can check it before
+ * resolving lines against the menu — a replay must succeed even if an item has since gone
+ * unavailable.
+ */
+export function hashCartContent(lines: CartLine[], staffDiscount: boolean): string {
+  const normalized = lines
+    .map(({ menuItemId, qty, isGift }) => ({ menuItemId, qty, isGift: isGift === true }))
+    .sort((a, b) => a.menuItemId.localeCompare(b.menuItemId) || a.qty - b.qty || Number(a.isGift) - Number(b.isGift))
+  return createHash('sha256').update(JSON.stringify({ lines: normalized, staffDiscount })).digest('hex')
+}
+
+/**
  * Writes an order and its lines in one transaction, with server-computed totals, price
  * snapshots, an unguessable token and a short code unique within the event. A repeated
- * idempotency key returns the existing order instead of a second one.
+ * idempotency key with the same content returns the existing order instead of a second one;
+ * with different content, it is a conflict (the caller decides how to report it).
  */
 export async function placeOrder(input: PlaceOrderInput): Promise<PlaceOrderResult> {
-  const { account, eventId, idempotencyKey, lines, takenBy } = input
+  const { account, eventId, idempotencyKey, lines, requestedCode, takenBy } = input
+  const staffDiscount = takenBy?.staffDiscount ?? false
+  const contentHash = hashCartContent(
+    lines.map(({ line, item }) => ({ menuItemId: item.id, qty: line.qty, isGift: line.isGift })),
+    staffDiscount
+  )
 
   const existing = await prisma.order.findUnique({ where: { idempotencyKey } })
   if (existing) {
-    return existing.accountId === account.id ? { kind: 'replayed', order: existing } : { kind: 'not-found' }
+    if (existing.accountId !== account.id) return { kind: 'not-found' }
+    if (existing.contentHash !== null && existing.contentHash !== contentHash) return { kind: 'conflict', order: existing }
+    return { kind: 'replayed', order: existing }
   }
 
-  const staffDiscount = takenBy?.staffDiscount ?? false
   const discountPct = staffDiscount ? (takenBy?.discountPct ?? 0) : 0
   const totals = computeTotals(
     lines.map(({ line, item }) => ({ unitPriceCents: item.priceCents, qty: line.qty, isGift: line.isGift === true })),
@@ -81,9 +105,12 @@ export async function placeOrder(input: PlaceOrderInput): Promise<PlaceOrderResu
   )
   const token = generateOrderToken()
   const now = new Date()
+  const wantsDeviceCode = typeof requestedCode === 'string' && requestedCode.startsWith(`${account.codePrefix}-`)
 
   for (let attempt = 0; attempt < 5; attempt++) {
-    const code = `${account.codePrefix}-${generateCodeSuffix()}`
+    // Try the device's own code first; every later attempt (it was already taken) falls back
+    // to a freshly generated one, but the device's original choice stays on the row either way.
+    const code = attempt === 0 && wantsDeviceCode ? (requestedCode as string) : `${account.codePrefix}-${generateCodeSuffix()}`
     try {
       const order = await prisma.$transaction(async (tx) => {
         const created = await tx.order.create({
@@ -92,6 +119,8 @@ export async function placeOrder(input: PlaceOrderInput): Promise<PlaceOrderResu
             eventId,
             token,
             code,
+            requestedCode: requestedCode ?? null,
+            contentHash,
             idempotencyKey,
             staffDiscount,
             discountPct,
@@ -127,7 +156,9 @@ export async function placeOrder(input: PlaceOrderInput): Promise<PlaceOrderResu
       // (eventId, code) suffix collided — tell which by checking for the winner.
       const winner = await prisma.order.findUnique({ where: { idempotencyKey } })
       if (winner) {
-        return winner.accountId === account.id ? { kind: 'replayed', order: winner } : { kind: 'not-found' }
+        if (winner.accountId !== account.id) return { kind: 'not-found' }
+        if (winner.contentHash !== null && winner.contentHash !== contentHash) return { kind: 'conflict', order: winner }
+        return { kind: 'replayed', order: winner }
       }
     }
   }

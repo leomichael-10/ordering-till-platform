@@ -137,6 +137,39 @@ describe('waiter orders', () => {
     expect(response.status).toBe(409)
   })
 
+  it('refuses a reused idempotency key with different content, returning the existing order (409)', async () => {
+    const item = await firstItem('choco')
+    const cookie = await cookieFor('choco', 'sara')
+    const idempotencyKey = crypto.randomUUID()
+    const first = await createStaffOrder(
+      jsonRequest('/api/staff/orders', cookie, { slug: 'choco', idempotencyKey, lines: [{ menuItemId: item.id, qty: 1 }] })
+    )
+    const firstBody = await first.json()
+    createdOrderIds.push(firstBody.id)
+    const second = await createStaffOrder(
+      jsonRequest('/api/staff/orders', cookie, { slug: 'choco', idempotencyKey, lines: [{ menuItemId: item.id, qty: 2 }] })
+    )
+    expect(second.status).toBe(409)
+    const secondBody = await second.json()
+    expect(secondBody.order.id).toBe(firstBody.id)
+    expect(await prisma.order.count({ where: { idempotencyKey } })).toBe(1)
+  })
+
+  it("creates the order with the device's requested code when it is free", async () => {
+    const item = await firstItem('choco')
+    const choco = await prisma.account.findUniqueOrThrow({ where: { slug: 'choco' } })
+    const requestedCode = `${choco.codePrefix}-W3W3`
+    const response = await createStaffOrder(
+      jsonRequest('/api/staff/orders', await cookieFor('choco', 'sara'), {
+        slug: 'choco', idempotencyKey: crypto.randomUUID(), lines: [{ menuItemId: item.id, qty: 1 }], requestedCode,
+      })
+    )
+    expect(response.status).toBe(201)
+    const body = await response.json()
+    createdOrderIds.push(body.id)
+    expect(body.code).toBe(requestedCode)
+  })
+
   it("shows the waiter their own figures for today once the cashier takes the cash (sales count when paid, not when taken)", async () => {
     const before = await (await myToday(jsonRequest('/api/staff/me/today?slug=choco', await cookieFor('choco', 'sara')))).json()
     const { body } = await waiterOrder()
@@ -238,6 +271,22 @@ describe('the till', () => {
     const { body } = await waiterOrder('morabba3-9', 'mona')
     const response = await tillLookup(jsonRequest(`/api/till/lookup?slug=choco&q=${encodeURIComponent(`/o/${body.token}`)}`, await cookieFor('choco', 'omar')))
     expect(response.status).toBe(404)
+  })
+
+  it('finds an order by the code the device originally asked for, even after a fallback code was issued', async () => {
+    const choco = await prisma.account.findUniqueOrThrow({ where: { slug: 'choco' } })
+    const event = await prisma.event.findFirstOrThrow({ where: { accountId: choco.id, isCurrent: true } })
+    const order = await prisma.order.create({
+      data: {
+        accountId: choco.id, eventId: event.id, token: crypto.randomUUID(),
+        code: `${choco.codePrefix}-R2R2`, requestedCode: `${choco.codePrefix}-Q1Q1`,
+        idempotencyKey: crypto.randomUUID(),
+      },
+    })
+    createdOrderIds.push(order.id)
+    const response = await tillLookup(jsonRequest('/api/till/lookup?slug=choco&q=Q1Q1', await cookieFor('choco', 'omar')))
+    expect(response.status).toBe(200)
+    expect((await response.json()).id).toBe(order.id)
   })
 
   it('lets exactly one till claim the printing of an order', async () => {
@@ -391,8 +440,11 @@ describe('voiding an order', () => {
     )
     expect(response.status).toBe(200)
 
-    const queue = await (await printQueue(jsonRequest('/api/till/print-queue?slug=choco', omar))).json()
-    expect((queue.orders as { id: string }[]).map((o) => o.id)).toContain(body.id)
+    // Checked directly on the row, not through the (capped, oldest-first) print-queue list:
+    // this test file creates many other unprinted orders, which would otherwise push this one
+    // off the first page with no bearing on whether voiding it actually queued a reprint.
+    const stored = await prisma.order.findUniqueOrThrow({ where: { id: body.id } })
+    expect(stored.reprintReason).toBe('CANCELLED')
 
     const reprint = await markPrinted(jsonRequest(`/api/till/orders/${body.id}/printed`, omar, { slug: 'choco' }), idParams(body.id))
     expect((await reprint.json()).print).toBe(true)
@@ -407,8 +459,8 @@ describe('voiding an order', () => {
       jsonRequest(`/api/till/orders/${body.id}/void`, omar, { slug: 'choco', version: body.version, reason: 'Never printed' }),
       idParams(body.id)
     )
-    const queue = await (await printQueue(jsonRequest('/api/till/print-queue?slug=choco', omar))).json()
-    expect((queue.orders as { id: string }[]).map((o) => o.id)).not.toContain(body.id)
+    const stored = await prisma.order.findUniqueOrThrow({ where: { id: body.id } })
+    expect(stored.reprintReason).toBeNull()
   })
 
   it('refuses to void without a reason', async () => {

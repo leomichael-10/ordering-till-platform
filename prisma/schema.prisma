@@ -111,6 +111,14 @@ model Order {
   eventId        String
   token          String      @unique
   code           String
+  // The code the device asked for when it created this order offline, kept even if the
+  // server had to issue a different `code` because that one was already taken. A lookup by
+  // code checks both columns, so the code the waiter/customer was shown stays findable.
+  requestedCode  String?
+  // A hash of the submitted cart (lines + staffDiscount), so a repeated idempotencyKey with
+  // different content is told apart from a genuine retry. Null on rows from before this
+  // column existed; those are never new enough to collide with a fresh submission.
+  contentHash    String?
   status         OrderStatus @default(PLACED)
   version        Int         @default(0)
   idempotencyKey String      @unique
