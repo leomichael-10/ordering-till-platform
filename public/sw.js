@@ -50,6 +50,8 @@ async function networkFirstWithCacheFallback(request) {
   } catch {
     const cached = await caches.match(request)
     if (cached) return cached
-    throw new Error('offline and nothing cached for this request')
+    // Nothing saved to show instead: a slow page is better than an error page, so wait for it.
+    // With no connection at all this fails at once, as before.
+    return fetch(request)
   }
 }

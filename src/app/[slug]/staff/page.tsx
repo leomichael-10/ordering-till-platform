@@ -5,6 +5,7 @@ import { useParams, useRouter } from 'next/navigation'
 import { homePathFor } from '../../../lib/roles'
 import { safeNextPath } from '../../../lib/sessionExpiry'
 import type { StaffRole } from '../../../lib/session'
+import { InstallApp } from '../../../components/app/InstallApp'
 import { AuthCard, authButtonClass, authErrorClass, authFieldClass, authLabelClass } from '../../../components/auth/AuthCard'
 
 export default function StaffSignInPage() {
@@ -82,6 +83,7 @@ export default function StaffSignInPage() {
           Sign in
         </button>
       </form>
+      <InstallApp />
     </AuthCard>
   )
 }
