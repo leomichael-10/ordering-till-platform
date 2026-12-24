@@ -5,6 +5,7 @@ import QRCode from 'qrcode'
 import { ticketPollingDone, ticketSteps, ticketUrl } from '../../../lib/ticket'
 import { accentVars } from '../../../lib/accent'
 import { formatPrice } from '../../../lib/price'
+import { TicketGift } from '../../../components/gifts/TicketGift'
 
 type OrderStatus = 'PLACED' | 'CLAIMED' | 'PAID' | 'CANCELLED'
 
@@ -147,6 +148,7 @@ export function TicketPageClient({ token, initialOrder }: { token: string; initi
           {statusLine}
         </p>
 
+        <TicketGift token={token} status={order.status} collected={Boolean(order.collectedAt)} />
         <div className="mb-4 rounded-2xl bg-white p-4 text-center shadow-sm">
           <canvas ref={canvasRef} width={240} height={240} className="mx-auto" />
           <p className="mt-3 text-sm font-semibold text-black/70">Show this to the cashier</p>

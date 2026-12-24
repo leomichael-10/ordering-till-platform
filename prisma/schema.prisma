@@ -30,6 +30,7 @@ model Account {
   orders    Order[]
   admins    PlatformAdminAccount[]
   dayCloses DayClose[]
+  giftRedemptions GiftRedemption[]
 }
 
 // OWNER   — per-business setup login (menu, staff, events, settings) and the till.
@@ -60,6 +61,7 @@ model User {
   cancelledOrders Order[] @relation("cancelledBy")
   createdOrders   Order[] @relation("createdBy")
   collectedOrders Order[] @relation("collectedBy")
+  giftRedemptions GiftRedemption[]
 
   @@unique([accountId, username])
   @@index([accountId, active])
@@ -186,6 +188,8 @@ model Order {
   createdBy   User?       @relation("createdBy", fields: [createdById], references: [id], onDelete: SetNull)
   collectedBy User?       @relation("collectedBy", fields: [collectedById], references: [id], onDelete: SetNull)
   lines       OrderLine[]
+  giftClaim GiftClaim?
+  giftLink GiftLink?
 
   @@unique([eventId, code])
   @@index([accountId, eventId, status, placedAt])
@@ -266,4 +270,51 @@ model DayClose {
   account Account @relation(fields: [accountId], references: [id], onDelete: Cascade)
 
   @@unique([accountId, dayLabel])
+}
+
+// Gifts between the businesses: an order handed over at one of them earns the customer a gift at
+// each of the others. The customer leaves a name and phone number only if they want it.
+model GiftClaim {
+  id        String   @id @default(cuid())
+  // Long and unguessable: kept on the customer's phone, never shown.
+  token     String   @unique
+  // Short: shown to the cashier, as text and as a QR.
+  code      String   @unique
+  orderId   String   @unique
+  name      String
+  phone     String
+  createdAt DateTime @default(now())
+
+  order       Order            @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  redemptions GiftRedemption[]
+  links       GiftLink[]
+
+  @@index([phone])
+}
+
+// One gift given. The unique key is what makes a gift work only once at each business.
+model GiftRedemption {
+  id           String   @id @default(cuid())
+  claimId      String
+  accountId    String
+  orderId      String?
+  redeemedById String?
+  redeemedAt   DateTime @default(now())
+
+  claim      GiftClaim @relation(fields: [claimId], references: [id], onDelete: Cascade)
+  account    Account   @relation(fields: [accountId], references: [id], onDelete: Cascade)
+  redeemedBy User?     @relation(fields: [redeemedById], references: [id], onDelete: SetNull)
+
+  @@unique([claimId, accountId])
+}
+
+// A new order placed from a phone that holds a gift, so the cashier sees the gift on that order.
+model GiftLink {
+  orderId String @id
+  claimId String
+
+  order Order     @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  claim GiftClaim @relation(fields: [claimId], references: [id], onDelete: Cascade)
+
+  @@index([claimId])
 }

@@ -18,6 +18,8 @@ import { createPrintPoller } from '../../../lib/printPoller'
 import { LIST_POLL_MS, PRINT_POLL_MS } from '../../../lib/tillPolling'
 import { removeQueuedTillAction, saveQueuedTillAction } from '../../../lib/offline/tillActionQueue'
 import { SessionExpiryGuard } from '../../../components/staff/SessionExpiryGuard'
+import { giftOfferFor } from '../../../lib/gifts'
+import { OrderGift } from '../../../components/gifts/OrderGift'
 
 
 type PrintJob = { order: StaffOrder; manual: boolean }
@@ -347,6 +349,11 @@ export function TillClient({
   // --- Scan / look up -----------------------------------------------------------------
   async function lookup(text: string) {
     if (!text.trim()) return
+    // A customer's gift code scanned here opens the Gifts page (order codes have a two-character prefix).
+    if (giftOfferFor(slug) && /^g-/i.test(text.trim())) {
+      window.location.href = `/${slug}/till/gifts?code=${encodeURIComponent(text.trim())}`
+      return
+    }
     setLookupMessage(null)
     setFound(null)
     setEditing(false)
@@ -512,6 +519,7 @@ export function TillClient({
             {printerOn ? 'Printing on this laptop: on' : 'Printing on this laptop: off'}
           </button>
           <a href={`/${slug}/till/kitchen`} className="rounded px-3 py-2 text-sm text-white/60 underline">Kitchen screen</a>
+          {giftOfferFor(slug) && <a href={`/${slug}/till/gifts`} className="rounded px-3 py-2 text-sm text-white/60 underline">Gifts</a>}
           <a href={`/${slug}/till/close`} className="rounded px-3 py-2 text-sm text-white/60 underline">Close the day</a>
           <SignOutButton slug={slug} className="rounded px-3 py-2 text-sm text-white/60 underline" />
         </div>
@@ -653,6 +661,17 @@ export function TillClient({
                 <button type="button" onClick={openScanner} className="mb-3 min-h-16 w-full rounded bg-emerald-600 px-4 py-4 text-2xl font-bold text-white md:hidden">
                   Scan next
                 </button>
+              )}
+              {giftOfferFor(slug) && (
+                <OrderGift
+                  key={`gift-${found.id}`}
+                  slug={slug}
+                  order={found}
+                  onChanged={(order) => {
+                    setFound(order)
+                    loadRecent()
+                  }}
+                />
               )}
               {found.status === 'PLACED' && <ChangeCalculator key={found.id} totalCents={found.totalCents} currency={currency} />}
               <div className="flex flex-wrap gap-2">
